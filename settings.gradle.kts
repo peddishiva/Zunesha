@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "App Block"
+rootProject.name = "Zunesha"
 
 include(":app")

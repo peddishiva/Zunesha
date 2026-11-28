@@ -25,21 +25,36 @@ class BlockExpirationReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
-        Log.i(TAG, "BlockExpirationReceiver triggered with action: ${intent?.action}")
+        val action = intent?.action
+        Log.i(TAG, "BlockExpirationReceiver triggered with action: $action")
+
+        if (action != TimerManager.ACTION_EXPIRE_BLOCK) {
+            Log.w(TAG, "Ignoring unexpected expiration broadcast action: $action")
+            return
+        }
 
         val prefs = BlockPreferences(context)
-        val session = prefs.loadSession()
+        val expectedSessionId = intent.getStringExtra(TimerManager.EXTRA_SESSION_ID) ?: ""
+        val expectedEndTimeMs = intent.getLongExtra(TimerManager.EXTRA_EXPIRATION_TIME_MS, 0L)
 
-        val targetPackage = intent?.getStringExtra(TimerManager.EXTRA_PACKAGE_NAME)
+        val completedSession = prefs.completeSessionIfMatching(
+            expectedSessionId = expectedSessionId,
+            expectedEndTimeMs = expectedEndTimeMs,
+            nowMs = System.currentTimeMillis()
+        ) ?: return
+
+        val targetPackage = intent.getStringExtra(TimerManager.EXTRA_PACKAGE_NAME)
             ?.takeIf { it.isNotBlank() }
-            ?: session.blockedPackages.firstOrNull() ?: ""
+            ?: completedSession.blockedPackages.firstOrNull() ?: ""
 
-        val targetAppName = intent?.getStringExtra(TimerManager.EXTRA_APP_NAME)
+        val targetAppName = intent.getStringExtra(TimerManager.EXTRA_APP_NAME)
             ?.takeIf { it.isNotBlank() }
-            ?: session.primaryAppLabel ?: targetPackage
+            ?: completedSession.primaryAppLabel ?: targetPackage
 
-        Log.i(TAG, "Focus timer reached zero for package '$targetPackage' ($targetAppName). Marking session completed.")
-        prefs.markCompleted()
+        Log.i(
+            TAG,
+            "Focus timer reached zero for session '${completedSession.sessionId}', package '$targetPackage' ($targetAppName). Session completed."
+        )
         _expirationEvents.tryEmit(targetPackage)
     }
 }

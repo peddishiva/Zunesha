@@ -31,6 +31,7 @@ class TimerManager(
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_APP_NAME = "extra_app_name"
         const val EXTRA_EXPIRATION_TIME_MS = "extra_expiration_time_ms"
+        const val EXTRA_SESSION_ID = "extra_session_id"
         private const val REQUEST_CODE = 9001
     }
 
@@ -76,7 +77,8 @@ class TimerManager(
     fun scheduleExpiration(
         triggerAtMillis: Long,
         targetPackage: String,
-        appName: String
+        appName: String,
+        sessionId: String = ""
     ) {
         if (alarmManager == null) {
             Log.e(TAG, "AlarmManager service is unavailable. Cannot schedule expiration alarm.")
@@ -86,7 +88,7 @@ class TimerManager(
         val now = System.currentTimeMillis()
         if (triggerAtMillis <= now) {
             Log.w(TAG, "Expiration trigger time is in the past ($triggerAtMillis <= $now). Triggering immediate expiration.")
-            triggerImmediateExpiration(targetPackage, appName, triggerAtMillis)
+            triggerImmediateExpiration(targetPackage, appName, triggerAtMillis, sessionId)
             return
         }
 
@@ -95,6 +97,7 @@ class TimerManager(
             putExtra(EXTRA_PACKAGE_NAME, targetPackage)
             putExtra(EXTRA_APP_NAME, appName)
             putExtra(EXTRA_EXPIRATION_TIME_MS, triggerAtMillis)
+            putExtra(EXTRA_SESSION_ID, sessionId)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(
@@ -146,13 +149,19 @@ class TimerManager(
         }
     }
 
-    private fun triggerImmediateExpiration(targetPackage: String, appName: String, expirationTimeMs: Long) {
+    private fun triggerImmediateExpiration(
+        targetPackage: String,
+        appName: String,
+        expirationTimeMs: Long,
+        sessionId: String = ""
+    ) {
         try {
             val intent = Intent(context, BlockExpirationReceiver::class.java).apply {
                 action = ACTION_EXPIRE_BLOCK
                 putExtra(EXTRA_PACKAGE_NAME, targetPackage)
                 putExtra(EXTRA_APP_NAME, appName)
                 putExtra(EXTRA_EXPIRATION_TIME_MS, expirationTimeMs)
+                putExtra(EXTRA_SESSION_ID, sessionId)
             }
             context.sendBroadcast(intent)
         } catch (e: Exception) {

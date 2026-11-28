@@ -40,7 +40,9 @@ class BootReceiver : BroadcastReceiver() {
         } else {
             val remainingSeconds = (session.endTimeMillis - now) / 1000L
             Log.i(TAG, "Session is still active after reboot (expires in ${remainingSeconds}s). Rescheduling expiration alarm...")
-            val primaryPackage = session.blockedPackages.firstOrNull() ?: ""
+            val primaryPackage = session.primaryPackage
+                ?: session.blockedPackages.sorted().firstOrNull()
+                ?: ""
             try {
                 val timerManager = TimerManager(context)
                 val exactAlarmAvailable = timerManager.canScheduleExactAlarms()
@@ -48,7 +50,8 @@ class BootReceiver : BroadcastReceiver() {
                 timerManager.scheduleExpiration(
                     triggerAtMillis = session.endTimeMillis,
                     targetPackage = primaryPackage,
-                    appName = session.primaryAppLabel ?: primaryPackage
+                    appName = session.primaryAppLabel ?: primaryPackage,
+                    sessionId = session.sessionId
                 )
             } catch (e: Exception) {
                 Log.w(

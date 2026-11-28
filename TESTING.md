@@ -1,59 +1,65 @@
-# App Block — Testing & Verification Guide
+# Zunesha — Testing & Verification Guide
 
-This document outlines the testing strategy for **App Block**, detailing automated local JVM unit tests, Robolectric test suites, and physical device test procedures.
+This document outlines the automated test suites and physical/emulator verification procedures for **Zunesha**.
 
 ---
 
-## 1. Automated Test Suite (Local JVM & Robolectric)
+## 1. Automated Test Suite (Local JVM, Robolectric & Compose UI)
 
-The automated test suite is located at `app/src/test/java/com/example/appblock/AppBlockLogicTest.kt` and tests core domain invariants and edge cases:
+All automated tests run via the Gradle wrapper without requiring a physical device:
 
-| # | Test Scenario | Verification Focus |
-|---|---------------|--------------------|
-| 1 | **Session Timing & Expiration Math** | Validates duration math, active status calculation, and countdown bounds. |
-| 2 | **Expiration Detection** | Verifies that sessions whose `endTimeMillis` has passed report `isExpired = true`. |
-| 3 | **Multi-Package Matching** | Validates package-matching logic against single and multiple blocked package sets. |
-| 4 | **Strict Mode Invariants** | Ensures active sessions with `strictMode = true` reject premature cancellation and list modifications. |
-| 5 | **State Persistence & Restoration** | Confirms session state serializes to disk and restores identically across simulated process death. |
-| 6 | **App Selection Safety Filters** | Verifies that App Block itself, Android Settings, System UI, Emergency Dialer, and Package Installer cannot be selected. |
-| 7 | **Optional Device Admin Safety** | Confirms sessions operate seamlessly without requiring Device Owner or Device Admin. |
-| 8 | **Android 12+ Exact Alarm Fallback** | Validates `TimerManager` capability checks, fallback handling, and setting intent creation. |
-| 9 | **Authoritative Timestamp Reconciliation** | Confirms packages unblock automatically when `endTimeMillis` passes, even if alarms are absent. |
-| 10 | **Reboot Reconciliation** | Tests `BootReceiver` handling of active and expired sessions across simulated system reboots. |
-
-### Running the Automated Tests
 ```bash
-gradle :app:testDebugUnitTest
+# macOS / Linux
+./gradlew :app:testDebugUnitTest
+
+# Windows PowerShell
+.\gradlew.bat :app:testDebugUnitTest
 ```
 
+### Test Files & Coverage
+
+| Test File | Environment | Summary of Coverage |
+|---|---|---|
+| [`AppBlockLogicTest.kt`](app/src/test/java/com/example/appblock/AppBlockLogicTest.kt) | Robolectric (SDK 34) | Session timing math, multi-package blocking, Strict Mode guards, persistence across restart, critical component protection, uninstall/launcher detection & non-interference, overlay lifecycle, `TimerManager` fallback, `BootReceiver`, multi-window detection & debounce, setup routing/revocation. |
+| [`SessionIntegrityAndUiTest.kt`](app/src/test/java/com/example/appblock/SessionIntegrityAndUiTest.kt) | Robolectric + Compose UI (SDK 34) | `sessionId`/timestamp validation in `BlockExpirationReceiver` (matching, stale, early, duplicate, cancelled, missing-identity, legacy migration), `BootReceiver` rescheduling, `BlockScreenContent` alarm & clock transition, unified `AppRepository`/`FocusSessionManager` eligibility policy, deterministic primary app/label pairing, opaque/pinned Uninstall Guard dialog layout, bounded API 36 App Info detection, all setup readiness combinations, and backup XML exclusions. |
+| [`BlockScreenActivityTest.kt`](app/src/test/java/com/example/appblock/BlockScreenActivityTest.kt) | Robolectric + Compose UI (SDK 34) | `BlockScreenActivity` `singleTask` reuse via `onNewIntent()`, updating app name/package and clearing stale details when a missing package is supplied. |
+| [`ExampleRobolectricTest.kt`](app/src/test/java/com/example/ExampleRobolectricTest.kt) | Robolectric (SDK 36) | Verifies `R.string.app_name` resolves to `"Zunesha"`. |
+| [`GreetingScreenshotTest.kt`](app/src/test/java/com/example/GreetingScreenshotTest.kt) | Roborazzi + Compose (SDK 34) | Captures/checks Pixel 8 screenshot of `AccessibilitySetupScreen`. |
+| [`ExampleUnitTest.kt`](app/src/test/java/com/example/ExampleUnitTest.kt) | Local JVM | Template unit test check. |
+| [`ExampleInstrumentedTest.kt`](app/src/androidTest/java/com/example/ExampleInstrumentedTest.kt) | Android Device / Emulator | Asserts `targetContext.packageName == BuildConfig.APPLICATION_ID`. |
+
 ---
 
-## 2. Physical Device Verification Procedure
+## 2. Device & Emulator Verification Procedure
 
-### Setup
-1. Connect your Android device via USB and enable USB Debugging.
+### Setup & Installation
+1. Connect an Android device (API 24+) with **USB Debugging** enabled, or start an Android emulator (`adb devices -l`).
 2. Build and install the debug APK:
    ```bash
-   gradle :app:assembleDebug
+   ./gradlew :app:assembleDebug
    adb install -r app/build/outputs/apk/debug/app-debug.apk
+   adb shell am start -n com.example.appblock/com.example.MainActivity
    ```
 
-### Verification Steps
-1. **Accessibility Permission**:
-   - Open **App Block**.
-   - Tap **Open Accessibility Settings** and enable **App Block**.
-   - Return to the app and confirm the status updates to **Active / Enabled**.
-2. **Package Selection**:
-   - Tap **Continue to App Selection**.
-   - Select a test application (e.g., YouTube, Instagram, or Chrome).
-3. **Session Configuration**:
-   - Select **30 seconds (Quick Test)**.
-   - Toggle **Strict Mode** on.
-   - Tap **Start Focus Session**.
-4. **Interception Test**:
-   - Navigate to the home screen and launch the selected test app.
-   - **Expected**: `BlockScreenActivity` immediately intercepts the launch, displaying the block screen with the live countdown and no bypass options.
-5. **Natural Expiration**:
-   - Allow the 30-second countdown to expire.
-   - **Expected**: The block overlay transitions to **Session Complete**.
-   - Re-open the test app from the launcher; it opens immediately and functions normally.
+### Verification Checklist
+1. **Setup & Permissions (`CompleteSetupScreen`)**:
+   - Confirm readiness counts **2 of 2 required protections** (Accessibility Service + Display over other apps).
+   - Confirm **Background protection** appears separately as **Recommended** and reflects actual OS exemption separately from opening Settings.
+   - Complete setup to enter `SelectAppsScreen`.
+2. **App Selection (`SelectAppsScreen`)**:
+   - Confirm protected system apps are marked non-blockable (`Protected system app (not blockable)`) and cannot be checked.
+   - Select one or more eligible distraction apps (e.g., Chrome, Maps, YouTube) and tap **Configure Session**.
+3. **Session Configuration & Start (`SessionSetupScreen`)**:
+   - Select **1 min (Test)** (available presets: `1 min`, `5 min`, `15 min`, `25 min`, `60 min`).
+   - Toggle **Strict Mode** ON and tap **Start Focus Session**.
+4. **Blocking & Multi-App Switching**:
+   - Launch a blocked app from the Home screen; confirm `BlockScreenActivity` intercepts it with countdown and no early-exit option.
+   - If multiple apps are blocked, switch to a second blocked app and verify `BlockScreenActivity` refreshes to show the second app's name, package, and icon.
+   - In split-screen/floating mode, verify `BlockOverlayController` covers only the blocked app pane.
+5. **Strict Mode Uninstall Guard & App Info**:
+   - Open Android **Settings → Apps → Zunesha** (`App info`) during an active Strict Mode session and verify `UninstallGuard` covers it with an opaque overlay and visible, clickable **Return to Home Screen** footer button.
+   - Verify general Settings (Wi-Fi, All apps) and other apps' App Info pages are **not** blocked.
+6. **Expiration & Reboot**:
+   - Let the 1-minute countdown finish while `BlockScreenActivity` is open; verify it updates to **Session Complete** / `00:00` / **Unlocked — Ready to use**.
+   - Test a Standard Mode session (`StrictMode = false`) and verify **End Session Early** cancels cleanly.
+   - Test reboot reconciliation across an active session (`adb reboot` on emulator/device) and verify `BootReceiver` marks expired sessions complete or reschedules active timers.
