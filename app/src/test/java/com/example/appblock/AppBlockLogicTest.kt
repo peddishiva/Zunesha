@@ -1,18 +1,23 @@
 package com.example.appblock
 
-import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.example.appblock.admin.AppDeviceAdminReceiver
-import com.example.appblock.admin.DevicePolicyController
 import com.example.appblock.data.AppRepository
 import com.example.appblock.data.BlockPreferences
 import com.example.appblock.domain.FocusSessionManager
 import com.example.appblock.domain.SessionActionResult
 import com.example.appblock.domain.StrictModeController
+import com.example.appblock.guard.UninstallDetectionEngine
+import com.example.appblock.guard.UninstallGuardController
 import com.example.appblock.model.FocusSession
 import com.example.appblock.model.SessionStatus
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.example.appblock.overlay.BlockOverlayController
+import com.example.appblock.service.AppBlockAccessibilityService
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -39,6 +44,25 @@ class AppBlockLogicTest {
         strictModeController = StrictModeController()
         sessionManager = FocusSessionManager(context, preferences)
         appRepository = AppRepository(context, preferences)
+
+        // Register representative user apps in Robolectric's PackageManager
+        val shadowPm = shadowOf(context.packageManager)
+        listOf(
+            "com.instagram.android" to "Instagram",
+            "com.google.android.youtube" to "YouTube"
+        ).forEach { (pkg, label) ->
+            val appInfo = android.content.pm.ApplicationInfo().apply {
+                packageName = pkg
+                name = label
+                nonLocalizedLabel = label
+                flags = 0
+            }
+            val pkgInfo = android.content.pm.PackageInfo().apply {
+                packageName = pkg
+                applicationInfo = appInfo
+            }
+            shadowPm.installPackage(pkgInfo)
+        }
     }
 
     // -------------------------------------------------------------
@@ -234,26 +258,420 @@ class AppBlockLogicTest {
     }
 
     // -------------------------------------------------------------
-    // 6. Optional Device Admin Protection
+    // 6. Uninstall Guard & Detection Engine (Strict Mode)
     // -------------------------------------------------------------
     @Test
-    fun testOptionalDeviceAdmin_isNotRequiredForBlocking() {
-        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val controller = DevicePolicyController(context, dpm)
+    fun testUninstallDetection_targetZunesha_triggersDetection() {
+        val engine = UninstallDetectionEngine(
+            targetPackageName = "com.example.appblock",
+            targetAppName = "Zunesha"
+        )
 
-        // Ensure admin is NOT active
-        val shadowDpm = shadowOf(dpm)
-        shadowDpm.setActiveAdmin(AppDeviceAdminReceiver.getComponentName(context))
+        // Case 1: Package installer asking to uninstall Zunesha by app label
+        assertTrue(
+            "Package installer dialog for Zunesha must trigger detection",
+            engine.isUninstallAttemptForTarget(
+                packageName = "com.google.android.packageinstaller",
+                windowTitle = "Do you want to uninstall Zunesha?"
+            )
+        )
 
-        assertTrue("Device admin status should be verifiable", controller.isAdminActive())
+        // Case 2: Package installer targeting Zunesha by package name
+        assertTrue(
+            "Package installer dialog containing package name must trigger detection",
+            engine.isUninstallAttemptForTarget(
+                packageName = "com.android.packageinstaller",
+                windowTitle = "com.example.appblock"
+            )
+        )
 
-        // FocusSessionManager can start session regardless of admin status
-        val result = sessionManager.startSession(
-            packages = setOf("com.instagram.android"),
-            durationSeconds = 60L,
+        // Case 3: Settings App Info page for Zunesha
+        assertTrue(
+            "Settings App Info screen for Zunesha must trigger detection",
+            engine.isUninstallAttemptForTarget(
+                packageName = "com.android.settings",
+                windowTitle = "App info - Zunesha"
+            )
+        )
+    }
+
+    @Test
+    fun testUninstallDetection_unrelatedApp_doesNotTriggerDetection() {
+        val engine = UninstallDetectionEngine(
+            targetPackageName = "com.example.appblock",
+            targetAppName = "Zunesha"
+        )
+
+        // Case 1: Uninstall dialog for another app (e.g. Instagram)
+        assertFalse(
+            "Package installer for an unrelated app must NOT trigger detection",
+            engine.isUninstallAttemptForTarget(
+                packageName = "com.google.android.packageinstaller",
+                windowTitle = "Do you want to uninstall Instagram?"
+            )
+        )
+
+        // Case 2: Settings App Info page for another app
+        assertFalse(
+            "Settings App Info for an unrelated app must NOT trigger detection",
+            engine.isUninstallAttemptForTarget(
+                packageName = "com.android.settings",
+                windowTitle = "App info - YouTube"
+            )
+        )
+
+        // Case 3: General system settings screens (Wi-Fi, Bluetooth, Apps list)
+        assertFalse(
+            "General Wi-Fi settings must NOT trigger detection",
+            engine.isUninstallAttemptForTarget(
+                packageName = "com.android.settings",
+                windowTitle = "Network & internet"
+            )
+        )
+
+        assertFalse(
+            "All apps list must NOT trigger detection",
+            engine.isUninstallAttemptForTarget(
+                packageName = "com.android.settings",
+                windowTitle = "All apps"
+            )
+        )
+    }
+
+    @Test
+    fun testUninstallGuard_inactiveSession_doesNotTriggerGuard() {
+        // When there is no active session, uninstall guard should not activate
+        val inactiveSession = FocusSession(
+            status = SessionStatus.IDLE,
             strictMode = false
         )
-        assertTrue("Core blocker starts successfully without requiring Device Owner", result is SessionActionResult.Success)
+
+        val guard = UninstallGuardController(context)
+        guard.permissionChecker = { true }
+
+        // Reconcile with empty/inactive session
+        guard.reconcileWindows(emptyList(), inactiveSession)
+
+        assertFalse("Guard overlay must NOT show when session is inactive", guard.isGuardOverlayShowing)
+    }
+
+    @Test
+    fun testUninstallGuard_standardSession_doesNotTriggerGuard() {
+        // When session is active but NOT in Strict Mode, uninstall guard does not activate
+        val standardSession = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            startTimeMillis = System.currentTimeMillis(),
+            endTimeMillis = System.currentTimeMillis() + 60_000L,
+            totalDurationSeconds = 60L,
+            strictMode = false
+        )
+
+        val guard = UninstallGuardController(context)
+        guard.permissionChecker = { true }
+
+        guard.reconcileWindows(emptyList(), standardSession)
+
+        assertFalse("Guard overlay must NOT show for non-strict session", guard.isGuardOverlayShowing)
+    }
+
+    @Test
+    fun testUninstallDetection_privacyGuarantee_usesOnlyPublicMetadata() {
+        // Verify that UninstallDetectionEngine works purely on package name & title strings,
+        // without inspecting any accessibility node hierarchy, typed text, or passwords.
+        val engine = UninstallDetectionEngine(
+            targetPackageName = "com.example.appblock",
+            targetAppName = "Zunesha"
+        )
+
+        // Valid metadata detection
+        val detected = engine.isUninstallAttemptForTarget(
+            packageName = "com.google.android.packageinstaller",
+            windowTitle = "Uninstall Zunesha?"
+        )
+        assertTrue(detected)
+
+        // Blank or null title does not match (privacy preservation: no node traversal attempted)
+        assertFalse(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", null))
+        assertFalse(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", ""))
+        assertFalse(engine.isUninstallAttemptForTarget("com.android.settings", null))
+    }
+
+    @Test
+    fun testUninstallDetection_localizedTitles_matchesProperAppName() {
+        val engine = UninstallDetectionEngine(
+            targetPackageName = "com.example.appblock",
+            targetAppName = "Zunesha"
+        )
+
+        // Localized strings in different languages that mention "Zunesha"
+        assertTrue(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", "¿Desea desinstalar Zunesha?"))
+        assertTrue(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", "Zunesha をアンインストールしますか？"))
+        assertTrue(engine.isUninstallAttemptForTarget("com.android.settings", "Paramètres des applications - Zunesha"))
+        assertTrue(engine.isUninstallAttemptForTarget("com.android.settings", "App-Details: Zunesha"))
+
+        // Unrelated app names in other languages must not match
+        assertFalse(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", "¿Desea desinstalar YouTube?"))
+        assertFalse(engine.isUninstallAttemptForTarget("com.android.settings", "Paramètres des applications - Chrome"))
+    }
+
+    @Test
+    fun testUninstallGuard_overlayType_usesApplicationOverlayInUnitTestContext() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        val shown = guard.showProtectionOverlay(
+            targetWindowId = 42,
+            bounds = Rect(0, 0, 1080, 2400),
+            session = session
+        )
+
+        assertTrue(shown)
+        assertTrue(guard.isGuardOverlayShowing)
+        // In unit test context without an active AccessibilityService instance, fallback is TYPE_APPLICATION_OVERLAY
+        assertEquals(
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            guard.currentOverlayType
+        )
+
+        guard.hideProtectionOverlay()
+        assertFalse(guard.isGuardOverlayShowing)
+        assertEquals(0, guard.currentOverlayType)
+    }
+
+    // -------------------------------------------------------------
+    // Launcher Uninstall Guard Verification & Non-Interference Tests
+    // -------------------------------------------------------------
+    @Test
+    fun testLauncherUninstallConfirmation_targetingZunesha_activatesGuard() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        // Mock Launcher uninstall confirmation dialog for Zunesha (e.g. Funtouch OS / OriginOS com.bbk.launcher2)
+        val dialogBounds = Rect(72, 850, 1008, 1550)
+        val launcherDialogWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.bbk.launcher2",
+            bounds = dialogBounds,
+            title = "Uninstall \"Zunesha\"?"
+        )
+
+        val intercepted = guard.reconcileWindows(listOf(launcherDialogWindow), session)
+
+        assertTrue("Launcher-initiated uninstall confirmation for Zunesha must activate the guard", intercepted)
+        assertTrue("Protection overlay must be showing", guard.isGuardOverlayShowing)
+        assertEquals("Overlay must cover the exact dialog bounds to block the red Uninstall button",
+            dialogBounds, guard.currentProtectedBounds)
+    }
+
+    @Test
+    fun testLauncherUninstallConfirmation_targetingUnrelatedApp_doesNotActivateGuard() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        // Case A: Launcher uninstall confirmation for Instagram
+        val instagramDialogWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.bbk.launcher2",
+            bounds = Rect(72, 850, 1008, 1550),
+            title = "Uninstall \"Instagram\"?"
+        )
+        val instagramIntercepted = guard.reconcileWindows(listOf(instagramDialogWindow), session)
+        assertFalse("Launcher uninstall confirmation for Instagram must NOT be intercepted", instagramIntercepted)
+        assertFalse("Guard overlay must NOT show for unrelated app", guard.isGuardOverlayShowing)
+
+        // Case B: Launcher uninstall confirmation for Snapchat
+        val snapchatDialogWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.bbk.launcher2",
+            bounds = Rect(72, 850, 1008, 1550),
+            title = "Uninstall \"Snapchat\"?"
+        )
+        val snapchatIntercepted = guard.reconcileWindows(listOf(snapchatDialogWindow), session)
+        assertFalse("Launcher uninstall confirmation for Snapchat must NOT be intercepted", snapchatIntercepted)
+        assertFalse("Guard overlay must NOT show for Snapchat", guard.isGuardOverlayShowing)
+
+        // Case C: Launcher uninstall confirmation for Flipboard
+        val flipboardDialogWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.bbk.launcher2",
+            bounds = Rect(72, 850, 1008, 1550),
+            title = "Uninstall \"Flipboard\"?"
+        )
+        val flipboardIntercepted = guard.reconcileWindows(listOf(flipboardDialogWindow), session)
+        assertFalse("Launcher uninstall confirmation for Flipboard must NOT be intercepted", flipboardIntercepted)
+        assertFalse("Guard overlay must NOT show for Flipboard", guard.isGuardOverlayShowing)
+    }
+
+    @Test
+    fun testSettingsUninstall_targetingZunesha_stillWorks() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        // Settings App Info page for Zunesha
+        val settingsWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.android.settings",
+            bounds = Rect(0, 0, 1080, 2400),
+            title = "App info - Zunesha"
+        )
+
+        val intercepted = guard.reconcileWindows(listOf(settingsWindow), session)
+        assertTrue("Settings App Info page for Zunesha must remain protected", intercepted)
+        assertTrue("Guard overlay must be showing", guard.isGuardOverlayShowing)
+    }
+
+    @Test
+    fun testNormalSettings_notBlocked() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        val normalScreens = listOf("Wi-Fi", "Bluetooth", "Display", "Apps", "Sound & vibration")
+        for (screenTitle in normalScreens) {
+            val window = createMockWindow(
+                windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+                packageName = "com.android.settings",
+                bounds = Rect(0, 0, 1080, 2400),
+                title = screenTitle
+            )
+            val intercepted = guard.reconcileWindows(listOf(window), session)
+            assertFalse("Settings screen '$screenTitle' must NOT be blocked", intercepted)
+            assertFalse("Overlay must NOT show on normal settings", guard.isGuardOverlayShowing)
+        }
+    }
+
+    @Test
+    fun testOverlayDismissed_guardStateRemainsActive() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        val launcherDialogWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.bbk.launcher2",
+            bounds = Rect(72, 850, 1008, 1550),
+            title = "Uninstall \"Zunesha\"?"
+        )
+
+        // 1. Initial activation
+        guard.reconcileWindows(listOf(launcherDialogWindow), session)
+        assertTrue("Guard must be showing initially", guard.isGuardOverlayShowing)
+
+        // 2. User returns home or overlay is dismissed
+        guard.hideProtectionOverlay()
+        assertFalse("Guard overlay must be hidden after dismissal", guard.isGuardOverlayShowing)
+
+        // 3. User repeats flow: long press Zunesha -> Uninstall
+        val reIntercepted = guard.reconcileWindows(listOf(launcherDialogWindow), session)
+        assertTrue("Guard must activate again after dismissal when flow is repeated", reIntercepted)
+        assertTrue("Protection overlay must be showing again", guard.isGuardOverlayShowing)
+    }
+
+    @Test
+    fun testSessionExpiration_guardRemoved() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val activeSession = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        val launcherDialogWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.bbk.launcher2",
+            bounds = Rect(72, 850, 1008, 1550),
+            title = "Uninstall \"Zunesha\"?"
+        )
+
+        // Active session -> guard is showing
+        guard.reconcileWindows(listOf(launcherDialogWindow), activeSession)
+        assertTrue(guard.isGuardOverlayShowing)
+
+        // Session expires (endTimeMillis in the past)
+        val pastTime = System.currentTimeMillis() - 5000L
+        val expiredSession = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            startTimeMillis = pastTime - 60_000L,
+            endTimeMillis = pastTime,
+            totalDurationSeconds = 60L
+        )
+
+        val interceptedAfterExpiry = guard.reconcileWindows(listOf(launcherDialogWindow), expiredSession)
+        assertFalse("After session expiration, guard must NOT intercept uninstall", interceptedAfterExpiry)
+        assertFalse("Overlay must be removed upon session expiration", guard.isGuardOverlayShowing)
+    }
+
+    @Test
+    fun testDuplicateEvents_noDuplicateOverlays() {
+        val guard = UninstallGuardController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            strictMode = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L
+        )
+
+        val launcherDialogWindow = createMockWindow(
+            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
+            packageName = "com.bbk.launcher2",
+            bounds = Rect(72, 850, 1008, 1550),
+            title = "Uninstall \"Zunesha\"?"
+        )
+
+        // Simulate 5 duplicate rapid window events
+        for (i in 1..5) {
+            val intercepted = guard.reconcileWindows(listOf(launcherDialogWindow), session)
+            assertTrue("Reconcile should return true on event $i", intercepted)
+            assertTrue("Overlay must remain showing on event $i", guard.isGuardOverlayShowing)
+        }
     }
 
     // -------------------------------------------------------------
@@ -351,4 +769,446 @@ class AppBlockLogicTest {
         val activeSessionAfterBoot = preferences.loadSession()
         assertTrue("Active session should remain active after BootReceiver", activeSessionAfterBoot.isActive)
     }
+
+    // -------------------------------------------------------------
+    // 10. Multi-Window and Accessibility Detection Tests
+    // -------------------------------------------------------------
+    private fun createMockWindow(
+        windowType: Int,
+        packageName: String?,
+        bounds: Rect = Rect(0, 0, 1080, 2400),
+        title: String? = null
+    ): AccessibilityWindowInfo {
+        val window = AccessibilityWindowInfo.obtain()
+        val shadow = shadowOf(window)
+        shadow.setType(windowType)
+        shadow.setBoundsInScreen(bounds)
+        if (title != null) {
+            shadow.setTitle(title)
+        }
+        if (packageName != null) {
+            val rootNode = AccessibilityNodeInfo.obtain()
+            rootNode.packageName = packageName
+            shadow.setRoot(rootNode)
+        }
+        return window
+    }
+
+    private fun startTestSession(blockedPackages: Set<String> = setOf("com.instagram.android")): FocusSession {
+        val futureTime = System.currentTimeMillis() + 300_000L
+        val session = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = blockedPackages,
+            startTimeMillis = System.currentTimeMillis(),
+            endTimeMillis = futureTime,
+            totalDurationSeconds = 300L,
+            strictMode = true
+        )
+        preferences.saveSession(session)
+        return session
+    }
+
+    @Test
+    fun testForegroundDetection_blockedPackage_triggersEnforcement() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        event.packageName = "com.instagram.android"
+
+        service.onAccessibilityEvent(event)
+
+        assertEquals("BlockScreenActivity should be launched for blocked foreground package",
+            "com.instagram.android", launchedPackage)
+        assertEquals(1, service.blockLaunchCount)
+    }
+
+    @Test
+    fun testForegroundDetection_allowedPackage_doesNotTrigger() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        event.packageName = "com.google.android.calculator"
+
+        service.onAccessibilityEvent(event)
+
+        assertNull("Allowed package should never trigger blocking", launchedPackage)
+        assertEquals(0, service.blockLaunchCount)
+    }
+
+    @Test
+    fun testMultiWindowDetection_blockedPackageWindow_triggersEnforcement() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val blockedWindow = createMockWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.instagram.android")
+        service.windowListProvider = { listOf(blockedWindow) }
+
+        // Trigger via TYPE_WINDOWS_CHANGED (where event.packageName is null or system)
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+        event.packageName = null
+
+        service.onAccessibilityEvent(event)
+
+        assertEquals("Multi-window inspection must detect blocked package in interactive window",
+            "com.instagram.android", launchedPackage)
+        assertEquals(1, service.blockLaunchCount)
+    }
+
+    @Test
+    fun testMultiWindowDetection_allowedPackageWindow_doesNotTrigger() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val allowedWindow = createMockWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.android.calculator2")
+        service.windowListProvider = { listOf(allowedWindow) }
+
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+        service.onAccessibilityEvent(event)
+
+        assertNull("Allowed application in multi-window should not trigger block", launchedPackage)
+        assertEquals(0, service.blockLaunchCount)
+    }
+
+    @Test
+    fun testMultiWindowDetection_multipleSimultaneousWindows_detectsBlockedPane() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        // Split screen: App Block pane, Split-screen divider, Instagram pane
+        val appBlockWindow = createMockWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.example.appblock")
+        val dividerWindow = createMockWindow(AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER, "com.android.systemui")
+        val instagramWindow = createMockWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.instagram.android")
+
+        service.windowListProvider = { listOf(appBlockWindow, dividerWindow, instagramWindow) }
+
+        val detected = service.detectBlockedVisibleWindows()
+
+        assertTrue("Should detect blocked package among multiple simultaneous windows", detected)
+        assertEquals("com.instagram.android", launchedPackage)
+        assertEquals(1, service.blockLaunchCount)
+    }
+
+    @Test
+    fun testMultiWindowDetection_ownPackageIgnored() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val ownWindow = createMockWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.example.appblock")
+        service.windowListProvider = { listOf(ownWindow) }
+
+        val detected = service.detectBlockedVisibleWindows()
+
+        assertFalse("App Block's own window must never be flagged as blocked", detected)
+        assertNull(launchedPackage)
+        assertEquals(0, service.blockLaunchCount)
+    }
+
+    @Test
+    fun testEventDeduplication_duplicateWindowsChangedEvents_debounced() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchCount = 0
+        service.launchBlockActivityAction = { launchCount++ }
+
+        val instagramWindow = createMockWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.instagram.android")
+        service.windowListProvider = { listOf(instagramWindow) }
+
+        // Simulate rapid burst of 5 TYPE_WINDOWS_CHANGED events (e.g. during split-screen resize)
+        for (i in 1..5) {
+            val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+            service.onAccessibilityEvent(event)
+        }
+
+        assertEquals("Rapid duplicate window events within debounce window must only launch block activity once",
+            1, launchCount)
+    }
+
+    @Test
+    fun testEventDeduplication_duplicateWindowStateChangedEvents_debounced() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchCount = 0
+        service.launchBlockActivityAction = { launchCount++ }
+
+        // Simulate rapid burst of 5 TYPE_WINDOW_STATE_CHANGED events
+        for (i in 1..5) {
+            val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            event.packageName = "com.instagram.android"
+            service.onAccessibilityEvent(event)
+        }
+
+        assertEquals("Rapid duplicate state events within debounce window must only launch block activity once",
+            1, launchCount)
+    }
+
+    @Test
+    fun testMultiWindowDetection_expiredSession_noBlocking() {
+        val pastTime = System.currentTimeMillis() - 10_000L
+        val expiredSession = FocusSession(
+            status = SessionStatus.ACTIVE,
+            blockedPackages = setOf("com.instagram.android"),
+            startTimeMillis = pastTime - 60_000L,
+            endTimeMillis = pastTime,
+            totalDurationSeconds = 60L
+        )
+        preferences.saveSession(expiredSession)
+
+        val service = AppBlockAccessibilityService()
+        service.initForTesting(sessionManager)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val instagramWindow = createMockWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.instagram.android")
+        service.windowListProvider = { listOf(instagramWindow) }
+
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+        service.onAccessibilityEvent(event)
+
+        assertNull("Expired session must not enforce blocking in multi-window", launchedPackage)
+        assertEquals(0, service.blockLaunchCount)
+        assertFalse(sessionManager.isSessionActive())
+    }
+
+    // -------------------------------------------------------------
+    // 11. Window-Level Overlay Enforcement Tests
+    // -------------------------------------------------------------
+    @Test
+    fun testBlockOverlayController_showAndHideLifecycle() {
+        val overlayController = BlockOverlayController(context).apply {
+            permissionChecker = { true }
+        }
+        val session = startTestSession(setOf("com.instagram.android"))
+        val splitBounds = Rect(0, 1200, 1080, 2400)
+
+        assertFalse(overlayController.isShowing)
+
+        val shown = overlayController.showOrUpdateOverlay(
+            packageName = "com.instagram.android",
+            bounds = splitBounds,
+            session = session
+        )
+
+        assertTrue("Overlay should be displayed when permission is granted", shown)
+        assertTrue(overlayController.isShowing)
+        assertEquals("com.instagram.android", overlayController.currentBlockedPackage)
+        assertEquals(splitBounds, overlayController.currentBounds)
+
+        overlayController.hideOverlay()
+        assertFalse("Overlay should be hidden after hideOverlay()", overlayController.isShowing)
+    }
+
+    @Test
+    fun testMultiWindowDetection_triggersOverlayWhenPermissionGranted() {
+        val session = startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        val overlayController = BlockOverlayController(context).apply {
+            permissionChecker = { true }
+        }
+        service.initForTesting(sessionManager, overlayController)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val splitBounds = Rect(0, 1200, 1080, 2400)
+        val instagramWindow = createMockWindow(
+            AccessibilityWindowInfo.TYPE_APPLICATION,
+            "com.instagram.android",
+            splitBounds
+        )
+        service.windowListProvider = { listOf(instagramWindow) }
+
+        val detected = service.reconcileBlockedWindows()
+
+        assertTrue("reconcileBlockedWindows must detect blocked window", detected)
+        assertEquals("com.instagram.android", launchedPackage)
+        assertTrue("Overlay controller must be showing", overlayController.isShowing)
+        assertEquals("com.instagram.android", overlayController.currentBlockedPackage)
+        assertEquals(splitBounds, overlayController.currentBounds)
+    }
+
+    @Test
+    fun testMultiWindowDetection_hidesOverlayWhenBlockedWindowCloses() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        val overlayController = BlockOverlayController(context).apply {
+            permissionChecker = { true }
+        }
+        service.initForTesting(sessionManager, overlayController)
+        service.customPackageName = "com.example.appblock"
+
+        val splitBounds = Rect(0, 1200, 1080, 2400)
+        val instagramWindow = createMockWindow(
+            AccessibilityWindowInfo.TYPE_APPLICATION,
+            "com.instagram.android",
+            splitBounds
+        )
+        service.windowListProvider = { listOf(instagramWindow) }
+        service.reconcileBlockedWindows()
+        assertTrue("Overlay must be showing initially", overlayController.isShowing)
+
+        // Blocked window is closed / removed from interactive windows
+        service.windowListProvider = { emptyList() }
+        val detected = service.reconcileBlockedWindows()
+
+        assertFalse("No blocked window detected", detected)
+        assertFalse("Overlay must be hidden when blocked window closes", overlayController.isShowing)
+    }
+
+    @Test
+    fun testMultiWindowDetection_withoutOverlayPermission_stillEnforcesActivity() {
+        startTestSession(setOf("com.instagram.android"))
+        val service = AppBlockAccessibilityService()
+        val overlayController = BlockOverlayController(context).apply {
+            permissionChecker = { false }
+        }
+        service.initForTesting(sessionManager, overlayController)
+        service.customPackageName = "com.example.appblock"
+        var launchedPackage: String? = null
+        service.launchBlockActivityAction = { pkg -> launchedPackage = pkg }
+
+        val splitBounds = Rect(0, 1200, 1080, 2400)
+        val instagramWindow = createMockWindow(
+            AccessibilityWindowInfo.TYPE_APPLICATION,
+            "com.instagram.android",
+            splitBounds
+        )
+        service.windowListProvider = { listOf(instagramWindow) }
+
+        val detected = service.reconcileBlockedWindows()
+
+        assertTrue("Service should still report detected", detected)
+        assertEquals("com.instagram.android", launchedPackage)
+        assertFalse("Overlay must not show without permission", overlayController.isShowing)
+    }
+
+    // -------------------------------------------------------------
+    // 12. Complete Zunesha Setup & First-Launch Protection Flow
+    // -------------------------------------------------------------
+    @Test
+    fun testFirstLaunch_defaultsToSetupScreen() {
+        preferences.setInitialSetupCompleted(false)
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = com.example.appblock.ui.BlockViewModel(
+            application = app,
+            sessionManager = sessionManager,
+            appRepository = appRepository,
+            preferences = preferences
+        )
+
+        assertEquals(
+            "First launch must route to SETUP screen, not main dashboard",
+            com.example.appblock.ui.AppScreen.SETUP,
+            viewModel.uiState.value.currentScreen
+        )
+        assertFalse("Initial setup must not be marked completed", viewModel.uiState.value.isInitialSetupCompleted)
+    }
+
+    @Test
+    fun testSetupScreen_progressCalculationAndReadiness() {
+        preferences.setInitialSetupCompleted(false)
+        preferences.setBatteryProtectionReviewed(true)
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = com.example.appblock.ui.BlockViewModel(
+            application = app,
+            sessionManager = sessionManager,
+            appRepository = appRepository,
+            preferences = preferences
+        )
+
+        // Battery protection review is optional and must NOT count toward required readiness (2 required: Accessibility + Overlay)
+        assertEquals(2, viewModel.uiState.value.totalRequiredProtections)
+        assertTrue(viewModel.uiState.value.isBatterySettingsReviewed)
+        assertFalse(viewModel.uiState.value.isBatteryOptimizationIgnored)
+
+        // If neither Accessibility nor Overlay is enabled in Robolectric, count must be 0 and setup not ready
+        if (!viewModel.uiState.value.isAccessibilityEnabled && !viewModel.uiState.value.isOverlayPermissionGranted) {
+            assertEquals(0, viewModel.uiState.value.requiredProtectionsCompleted)
+            assertFalse("Setup must not be ready if required protections are missing", viewModel.uiState.value.isSetupReady)
+        }
+    }
+
+    @Test
+    fun testSetupScreen_completeSetupTransitionsToSelectApps() {
+        preferences.setInitialSetupCompleted(false)
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = com.example.appblock.ui.BlockViewModel(
+            application = app,
+            sessionManager = sessionManager,
+            appRepository = appRepository,
+            preferences = preferences
+        )
+
+        viewModel.completeInitialSetup()
+
+        assertTrue("Initial setup must be flagged completed", preferences.isInitialSetupCompleted())
+        assertEquals(
+            "Screen must navigate to SELECT_APPS after completing setup",
+            com.example.appblock.ui.AppScreen.SELECT_APPS,
+            viewModel.uiState.value.currentScreen
+        )
+    }
+
+    @Test
+    fun testProtectionRevocation_forcesSetupScreenWithWarning() {
+        preferences.setInitialSetupCompleted(true)
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = com.example.appblock.ui.BlockViewModel(
+            application = app,
+            sessionManager = sessionManager,
+            appRepository = appRepository,
+            preferences = preferences
+        )
+
+        // Simulate being on the main dashboard
+        viewModel.navigateTo(com.example.appblock.ui.AppScreen.SELECT_APPS)
+
+        // Reconcile state where real system permissions (accessibility/overlay) are missing in Robolectric
+        viewModel.refreshState()
+
+        // When required protections are missing after initial setup, system must force SETUP screen with warning
+        if (!viewModel.uiState.value.isAccessibilityEnabled || !viewModel.uiState.value.isOverlayPermissionGranted) {
+            assertEquals(
+                "Revoked protections must redirect to SETUP screen",
+                com.example.appblock.ui.AppScreen.SETUP,
+                viewModel.uiState.value.currentScreen
+            )
+            assertTrue(
+                "Revocation warning flag must be set",
+                viewModel.uiState.value.isProtectionRevokedWarning
+            )
+            assertNotNull("Warning message must be populated", viewModel.uiState.value.errorMessage)
+        }
+    }
 }
+

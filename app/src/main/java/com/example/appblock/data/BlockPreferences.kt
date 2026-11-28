@@ -17,7 +17,9 @@ class BlockPreferences(context: Context) {
     companion object {
         private const val TAG = "AppBlock"
         private const val PREFS_NAME = "app_block_prefs"
+        internal val SESSION_LOCK = Any()
 
+        private const val KEY_SESSION_ID = "session_id"
         private const val KEY_STATUS = "lock_status"
         private const val KEY_TARGET_PACKAGE = "target_package"
         private const val KEY_TARGET_APP_NAME = "target_app_name"
@@ -27,28 +29,46 @@ class BlockPreferences(context: Context) {
         private const val KEY_BLOCKED_PACKAGES = "blocked_packages_set"
         private const val KEY_SELECTED_PACKAGES = "selected_packages_draft"
         private const val KEY_STRICT_MODE = "strict_mode"
-        private const val KEY_ADMIN_ENABLED = "admin_protection_enabled"
+        private const val KEY_INITIAL_SETUP_COMPLETED = "initial_setup_completed"
+        private const val KEY_BATTERY_PROTECTION_REVIEWED = "battery_protection_reviewed"
     }
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    internal inline fun <T> withSessionLock(block: () -> T): T = synchronized(SESSION_LOCK) { block() }
+
     /**
      * Saves a newly activated focus session.
      */
     fun saveSession(session: FocusSession) {
-        Log.i(TAG, "Persisting FocusSession: packages=${session.blockedPackages.size}, strict=${session.strictMode}, expiresAt=${session.endTimeMillis}")
-        val primaryPackage = session.blockedPackages.firstOrNull() ?: ""
-        prefs.edit()
-            .putString(KEY_STATUS, session.status.name)
-            .putStringSet(KEY_BLOCKED_PACKAGES, session.blockedPackages)
-            .putString(KEY_TARGET_PACKAGE, primaryPackage)
-            .putString(KEY_TARGET_APP_NAME, session.primaryAppLabel ?: primaryPackage)
-            .putLong(KEY_START_TIME_MS, session.startTimeMillis)
-            .putLong(KEY_EXPIRATION_TIME_MS, session.endTimeMillis)
-            .putLong(KEY_DURATION_SECONDS, session.totalDurationSeconds)
-            .putBoolean(KEY_STRICT_MODE, session.strictMode)
-            .commit()
+        synchronized(SESSION_LOCK) {
+            val orderedPackages = session.blockedPackages.sorted()
+            val primaryPackage = session.primaryPackage
+                ?.takeIf { it.isNotBlank() && session.blockedPackages.contains(it) }
+                ?: orderedPackages.firstOrNull()
+                ?: ""
+            val primaryLabel = if (primaryPackage.isNotBlank()) {
+                session.primaryAppLabel?.takeIf { it.isNotBlank() } ?: primaryPackage
+            } else {
+                ""
+            }
+            Log.i(
+                TAG,
+                "Persisting FocusSession: id=${session.sessionId}, primary=$primaryPackage ($primaryLabel), packages=${session.blockedPackages.size}, strict=${session.strictMode}, expiresAt=${session.endTimeMillis}"
+            )
+            prefs.edit()
+                .putString(KEY_SESSION_ID, session.sessionId)
+                .putString(KEY_STATUS, session.status.name)
+                .putStringSet(KEY_BLOCKED_PACKAGES, session.blockedPackages)
+                .putString(KEY_TARGET_PACKAGE, primaryPackage)
+                .putString(KEY_TARGET_APP_NAME, primaryLabel)
+                .putLong(KEY_START_TIME_MS, session.startTimeMillis)
+                .putLong(KEY_EXPIRATION_TIME_MS, session.endTimeMillis)
+                .putLong(KEY_DURATION_SECONDS, session.totalDurationSeconds)
+                .putBoolean(KEY_STRICT_MODE, session.strictMode)
+                .commit()
+        }
     }
 
     /**
@@ -56,6 +76,13 @@ class BlockPreferences(context: Context) {
      * Computes active/expired dynamically based on System.currentTimeMillis() and endTimeMillis.
      */
     fun loadSession(): FocusSession {
+        return synchronized(SESSION_LOCK) {
+            loadSessionUnlocked()
+        }
+    }
+
+    private fun loadSessionUnlocked(): FocusSession {
+        val sessionId = prefs.getString(KEY_SESSION_ID, "") ?: ""
         val statusString = prefs.getString(KEY_STATUS, SessionStatus.IDLE.name)
         val status = try {
             SessionStatus.valueOf(statusString ?: SessionStatus.IDLE.name)
@@ -64,8 +91,8 @@ class BlockPreferences(context: Context) {
         }
 
         val blockedPackages = prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet()) ?: emptySet()
-        val primaryPackage = prefs.getString(KEY_TARGET_PACKAGE, "") ?: ""
-        val appLabel = prefs.getString(KEY_TARGET_APP_NAME, "") ?: ""
+        val storedPrimaryPackage = prefs.getString(KEY_TARGET_PACKAGE, "") ?: ""
+        val storedAppLabel = prefs.getString(KEY_TARGET_APP_NAME, "") ?: ""
         val startTimeMs = prefs.getLong(KEY_START_TIME_MS, 0L)
         val endTimeMs = prefs.getLong(KEY_EXPIRATION_TIME_MS, 0L)
         val durationSeconds = prefs.getLong(KEY_DURATION_SECONDS, 0L)
@@ -73,16 +100,31 @@ class BlockPreferences(context: Context) {
 
         val packages = if (blockedPackages.isNotEmpty()) {
             blockedPackages
-        } else if (primaryPackage.isNotEmpty()) {
-            setOf(primaryPackage)
+        } else if (storedPrimaryPackage.isNotEmpty()) {
+            setOf(storedPrimaryPackage)
         } else {
             emptySet()
         }
 
+        // Only keep storedAppLabel if storedPrimaryPackage actually belongs to the active package set;
+        // otherwise avoid associating a stale/mismatched label with an unrelated package.
+        val (resolvedPrimaryPkg, resolvedPrimaryLabel) = when {
+            packages.isEmpty() -> null to null
+            storedPrimaryPackage.isNotBlank() && packages.contains(storedPrimaryPackage) -> {
+                storedPrimaryPackage to (storedAppLabel.ifBlank { storedPrimaryPackage })
+            }
+            else -> {
+                val deterministicPkg = packages.sorted().first()
+                deterministicPkg to deterministicPkg
+            }
+        }
+
         return FocusSession(
+            sessionId = sessionId,
             status = status,
             blockedPackages = packages,
-            primaryAppLabel = if (appLabel.isNotEmpty()) appLabel else packages.firstOrNull(),
+            primaryPackage = resolvedPrimaryPkg,
+            primaryAppLabel = resolvedPrimaryLabel,
             startTimeMillis = startTimeMs,
             endTimeMillis = endTimeMs,
             totalDurationSeconds = durationSeconds,
@@ -141,27 +183,133 @@ class BlockPreferences(context: Context) {
      * Marks the active session as completed.
      */
     fun markCompleted() {
-        Log.i(TAG, "Marking session state as COMPLETED in preferences")
-        prefs.edit()
-            .putString(KEY_STATUS, SessionStatus.COMPLETED.name)
-            .commit()
+        synchronized(SESSION_LOCK) {
+            Log.i(TAG, "Marking session state as COMPLETED in preferences")
+            prefs.edit()
+                .putString(KEY_STATUS, SessionStatus.COMPLETED.name)
+                .commit()
+        }
+    }
+
+    /**
+     * Atomically completes the currently persisted session only if:
+     * - stored status is ACTIVE
+     * - the alarm identifies the current session (matching sessionId & expirationTimeMs,
+     *   or for legacy pre-sessionId sessions, matching non-zero expirationTimeMs with blank sessionId)
+     * - nowMs >= stored.endTimeMillis
+     */
+    fun completeSessionIfMatching(
+        expectedSessionId: String,
+        expectedEndTimeMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): FocusSession? {
+        return synchronized(SESSION_LOCK) {
+            val stored = loadSessionUnlocked()
+            if (stored.status != SessionStatus.ACTIVE) {
+                Log.d(TAG, "Ignoring expiration alarm: stored session status is ${stored.status}")
+                return@synchronized null
+            }
+
+            val identityMatches = if (stored.sessionId.isNotBlank()) {
+                expectedSessionId.isNotBlank() &&
+                    expectedSessionId == stored.sessionId &&
+                    expectedEndTimeMs > 0L &&
+                    expectedEndTimeMs == stored.endTimeMillis
+            } else {
+                // Safe migration path for pre-sessionId persisted sessions:
+                // require matching non-zero expiration timestamp and no conflicting sessionId.
+                expectedSessionId.isBlank() &&
+                    expectedEndTimeMs > 0L &&
+                    expectedEndTimeMs == stored.endTimeMillis
+            }
+
+            if (!identityMatches) {
+                Log.w(
+                    TAG,
+                    "Ignoring stale or unidentified expiration alarm: expected(id='$expectedSessionId', end=$expectedEndTimeMs) != stored(id='${stored.sessionId}', end=${stored.endTimeMillis})"
+                )
+                return@synchronized null
+            }
+
+            if (nowMs < stored.endTimeMillis) {
+                Log.w(
+                    TAG,
+                    "Ignoring early expiration alarm: now=$nowMs < stored.endTimeMillis=${stored.endTimeMillis}"
+                )
+                return@synchronized null
+            }
+
+            prefs.edit()
+                .putString(KEY_STATUS, SessionStatus.COMPLETED.name)
+                .commit()
+            stored.copy(status = SessionStatus.COMPLETED)
+        }
+    }
+
+    /**
+     * Atomically checks if the persisted active session has reached its end time and marks it COMPLETED.
+     */
+    fun reconcileIfExpired(nowMs: Long = System.currentTimeMillis()): FocusSession {
+        return synchronized(SESSION_LOCK) {
+            val stored = loadSessionUnlocked()
+            if (stored.status == SessionStatus.ACTIVE && nowMs >= stored.endTimeMillis) {
+                Log.i(TAG, "Session expired (now=$nowMs >= end=${stored.endTimeMillis}). Reconciling to COMPLETED.")
+                prefs.edit()
+                    .putString(KEY_STATUS, SessionStatus.COMPLETED.name)
+                    .commit()
+                stored.copy(status = SessionStatus.COMPLETED)
+            } else {
+                stored
+            }
+        }
     }
 
     /**
      * Clears persistent session state back to IDLE.
      */
     fun clearLock() {
-        Log.i(TAG, "Clearing session preferences to IDLE")
-        prefs.edit()
-            .putString(KEY_STATUS, SessionStatus.IDLE.name)
-            .remove(KEY_TARGET_PACKAGE)
-            .remove(KEY_TARGET_APP_NAME)
-            .remove(KEY_START_TIME_MS)
-            .remove(KEY_EXPIRATION_TIME_MS)
-            .remove(KEY_DURATION_SECONDS)
-            .remove(KEY_BLOCKED_PACKAGES)
-            .remove(KEY_STRICT_MODE)
-            .commit()
+        synchronized(SESSION_LOCK) {
+            Log.i(TAG, "Clearing session preferences to IDLE")
+            prefs.edit()
+                .putString(KEY_STATUS, SessionStatus.IDLE.name)
+                .remove(KEY_SESSION_ID)
+                .remove(KEY_TARGET_PACKAGE)
+                .remove(KEY_TARGET_APP_NAME)
+                .remove(KEY_START_TIME_MS)
+                .remove(KEY_EXPIRATION_TIME_MS)
+                .remove(KEY_DURATION_SECONDS)
+                .remove(KEY_BLOCKED_PACKAGES)
+                .remove(KEY_STRICT_MODE)
+                .commit()
+        }
+    }
+
+    /**
+     * Checks if initial first-launch protection setup has been completed.
+     */
+    fun isInitialSetupCompleted(): Boolean {
+        return prefs.getBoolean(KEY_INITIAL_SETUP_COMPLETED, false)
+    }
+
+    /**
+     * Persists whether the user has completed the initial first-launch setup wizard.
+     */
+    fun setInitialSetupCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_INITIAL_SETUP_COMPLETED, completed).apply()
+    }
+
+    /**
+     * Checks if the user has reviewed/configured background battery protection.
+     */
+    fun isBatteryProtectionReviewed(): Boolean {
+        return prefs.getBoolean(KEY_BATTERY_PROTECTION_REVIEWED, false)
+    }
+
+    /**
+     * Persists whether the user has reviewed/configured background battery protection.
+     */
+    fun setBatteryProtectionReviewed(reviewed: Boolean) {
+        prefs.edit().putBoolean(KEY_BATTERY_PROTECTION_REVIEWED, reviewed).apply()
     }
 
     /**
@@ -176,7 +324,7 @@ class BlockPreferences(context: Context) {
         }
         return LockState(
             status = lockStatus,
-            targetPackage = session.blockedPackages.firstOrNull() ?: "",
+            targetPackage = session.primaryPackage ?: session.blockedPackages.sorted().firstOrNull() ?: "",
             targetAppName = session.primaryAppLabel ?: "",
             startTimeMs = session.startTimeMillis,
             expirationTimeMs = session.endTimeMillis,

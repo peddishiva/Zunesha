@@ -1,5 +1,8 @@
 <resources>
-    <string name="app_name">App Block</string>
-    <string name="accessibility_service_description">Detects foreground app launches to block distraction apps during an active focus session. Does not read personal text or passwords.</string>
-    <string name="admin_description">Optional uninstall protection during active focus sessions.</string>
+    <string name="app_name">Zunesha</string>
+    <string name="accessibility_service_description">Zunesha uses Accessibility access to identify active app windows, uninstall confirmation dialogs, and Zunesha\'s App Info page during a focus session. Zunesha does not read your messages, passwords, or typed text.</string>
+    <string name="overlay_permission_description">Zunesha uses Display over other apps permission to place a blocking layer over selected apps during active focus sessions, including split-screen and floating-window modes.</string>
+    <string name="uninstall_guard_title">Zunesha is protected</string>
+    <string name="uninstall_guard_subtitle">Uninstall protection is active while Strict Mode is running.</string>
+    <string name="uninstall_guard_message">Your focus session must end before Zunesha can be removed.</string>
 </resources>

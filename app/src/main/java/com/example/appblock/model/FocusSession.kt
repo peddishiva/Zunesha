@@ -11,8 +11,10 @@ enum class SessionStatus {
  * The source of truth for duration and remaining time is [endTimeMillis].
  */
 data class FocusSession(
+    val sessionId: String = "",
     val status: SessionStatus = SessionStatus.IDLE,
     val blockedPackages: Set<String> = emptySet(),
+    val primaryPackage: String? = null,
     val primaryAppLabel: String? = null,
     val startTimeMillis: Long = 0L,
     val endTimeMillis: Long = 0L,
