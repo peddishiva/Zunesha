@@ -1,14 +1,12 @@
 package com.example.appblock.ui
 
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -20,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
@@ -29,16 +28,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import com.example.appblock.domain.AppLimitsManager
 import com.example.appblock.domain.FocusSessionManager
 import com.example.appblock.domain.SessionActionResult
-import com.example.appblock.model.FocusSession
+import com.example.appblock.model.BlockReason
+import com.example.appblock.model.SessionMode
+import com.example.appblock.model.SessionPhase
 import com.example.appblock.model.SessionStatus
 import com.example.appblock.receiver.BlockExpirationReceiver
 import com.example.ui.theme.MyApplicationTheme
@@ -47,23 +48,36 @@ import kotlinx.coroutines.delay
 data class BlockedAppDetails(
     val packageName: String = "",
     val appName: String = "",
-    val icon: Drawable? = null
+    val icon: Drawable? = null,
+    val blockReason: BlockReason = BlockReason.FOCUS_SESSION,
+    val usedMinutesToday: Int = 0,
+    val limitMinutesToday: Int = 0,
+    val emergencyUsesRemaining: Int = 0,
+    val emergencyUnlockMinutes: Int = 5
 )
 
 class BlockScreenActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_BLOCKED_PACKAGE = "extra_blocked_package"
+        const val EXTRA_BLOCK_REASON = "extra_block_reason"
+        const val EXTRA_LIMIT_USED_MINUTES = "extra_limit_used_minutes"
+        const val EXTRA_LIMIT_MINUTES = "extra_limit_minutes"
+        const val EXTRA_EMERGENCY_REMAINING = "extra_emergency_remaining"
+        const val EXTRA_EMERGENCY_MINUTES = "extra_emergency_minutes"
     }
 
     private lateinit var sessionManager: FocusSessionManager
+    private lateinit var appLimitsManager: AppLimitsManager
     private var appDetailsState by mutableStateOf(BlockedAppDetails())
+    private var launchGeneration by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         sessionManager = FocusSessionManager(applicationContext)
+        appLimitsManager = AppLimitsManager(applicationContext)
         updateBlockedPackageFromIntent(intent)
 
         setContent {
@@ -74,10 +88,27 @@ class BlockScreenActivity : ComponentActivity() {
                     blockedPackage = details.packageName,
                     blockedAppIcon = details.icon,
                     sessionManager = sessionManager,
-                    onGoHome = { goToHomeScreen() }
+                    onGoHome = { goToHomeScreen() },
+                    blockReason = details.blockReason,
+                    usedMinutesToday = details.usedMinutesToday,
+                    limitMinutesToday = details.limitMinutesToday,
+                    emergencyUsesRemaining = details.emergencyUsesRemaining,
+                    emergencyUnlockMinutes = details.emergencyUnlockMinutes,
+                    launchGeneration = launchGeneration,
+                    onGrantEmergencyAccess = { pkg ->
+                        val res = appLimitsManager.grantEmergencyAccess(pkg)
+                        if (res is SessionActionResult.Success) {
+                            finish()
+                        }
+                    }
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        launchGeneration++
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -91,12 +122,29 @@ class BlockScreenActivity : ComponentActivity() {
     }
 
     private fun updateBlockedPackageFromIntent(targetIntent: Intent?) {
+        launchGeneration++
         val pkg = targetIntent?.getStringExtra(EXTRA_BLOCKED_PACKAGE)?.trim().orEmpty()
+        val reasonRaw = targetIntent?.getStringExtra(EXTRA_BLOCK_REASON)
+        val reason = try {
+            if (!reasonRaw.isNullOrBlank()) BlockReason.valueOf(reasonRaw) else BlockReason.FOCUS_SESSION
+        } catch (_: Exception) {
+            BlockReason.FOCUS_SESSION
+        }
+        val usedMin = targetIntent?.getIntExtra(EXTRA_LIMIT_USED_MINUTES, 0) ?: 0
+        val limitMin = targetIntent?.getIntExtra(EXTRA_LIMIT_MINUTES, 0) ?: 0
+        val remEmergency = targetIntent?.getIntExtra(EXTRA_EMERGENCY_REMAINING, 0) ?: 0
+        val emergMins = targetIntent?.getIntExtra(EXTRA_EMERGENCY_MINUTES, 5) ?: 5
+
         // Clear previous icon/name immediately so stale details never persist across lookups
         appDetailsState = BlockedAppDetails(
             packageName = pkg,
             appName = pkg,
-            icon = null
+            icon = null,
+            blockReason = reason,
+            usedMinutesToday = usedMin,
+            limitMinutesToday = limitMin,
+            emergencyUsesRemaining = remEmergency,
+            emergencyUnlockMinutes = emergMins
         )
 
         if (pkg.isNotEmpty()) {
@@ -106,16 +154,16 @@ class BlockScreenActivity : ComponentActivity() {
                 val resolvedName = pm.getApplicationLabel(appInfo).toString().ifBlank { pkg }
                 val resolvedIcon = try {
                     pm.getApplicationIcon(appInfo)
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     null
                 }
-                appDetailsState = BlockedAppDetails(
+                appDetailsState = appDetailsState.copy(
                     packageName = pkg,
                     appName = resolvedName,
                     icon = resolvedIcon
                 )
-            } catch (e: Exception) {
-                appDetailsState = BlockedAppDetails(
+            } catch (_: Exception) {
+                appDetailsState = appDetailsState.copy(
                     packageName = pkg,
                     appName = pkg,
                     icon = null
@@ -146,43 +194,63 @@ fun BlockScreenContent(
     blockedPackage: String,
     blockedAppIcon: Drawable?,
     sessionManager: FocusSessionManager,
-    onGoHome: () -> Unit
+    onGoHome: () -> Unit,
+    blockReason: BlockReason = BlockReason.FOCUS_SESSION,
+    usedMinutesToday: Int = 0,
+    limitMinutesToday: Int = 0,
+    emergencyUsesRemaining: Int = 0,
+    emergencyUnlockMinutes: Int = 5,
+    launchGeneration: Int = 0,
+    onGrantEmergencyAccess: ((String) -> Unit)? = null
 ) {
-    // Intercept back button to navigate Home instead of letting the user fall back to the blocked app
     BackHandler {
         onGoHome()
     }
 
-    var session by remember { mutableStateOf(sessionManager.getCurrentSession()) }
-    var remainingSeconds by remember { mutableLongStateOf(session.remainingSeconds) }
+    var session by remember(launchGeneration) { mutableStateOf(sessionManager.reconcileSessionState()) }
+    var remainingSeconds by remember(launchGeneration) { mutableLongStateOf(session.remainingSeconds) }
+    var elapsedFocusSeconds by remember(launchGeneration) { mutableLongStateOf(session.elapsedFocusMillis / 1000L) }
     var showCancelDialog by remember { mutableStateOf(false) }
 
-    // Live 1-second countdown + clock reconciliation loop
-    LaunchedEffect(Unit) {
+    LaunchedEffect(launchGeneration, blockReason) {
         while (true) {
             val updated = sessionManager.reconcileSessionState()
             session = updated
             remainingSeconds = updated.remainingSeconds
-            if (updated.status != SessionStatus.ACTIVE || updated.isExpired) {
+            elapsedFocusSeconds = updated.elapsedFocusMillis / 1000L
+            if (blockReason == BlockReason.FOCUS_SESSION && (updated.status != SessionStatus.ACTIVE || updated.isExpired)) {
                 break
             }
             delay(1000L)
         }
     }
 
-    // Immediate alarm-driven completion listener
-    LaunchedEffect(Unit) {
+    LaunchedEffect(launchGeneration) {
         BlockExpirationReceiver.expirationEvents.collect {
             val updated = sessionManager.reconcileSessionState()
             session = updated
             remainingSeconds = updated.remainingSeconds
+            elapsedFocusSeconds = updated.elapsedFocusMillis / 1000L
         }
     }
 
-    val isCompleted = session.status == SessionStatus.COMPLETED || session.isExpired
-    val isEnded = session.status != SessionStatus.ACTIVE || session.isExpired
-    val minutes = remainingSeconds / 60
-    val seconds = remainingSeconds % 60
+    val isDailyLimitMode = blockReason == BlockReason.DAILY_LIMIT && !session.isPackageBlocked(blockedPackage)
+    val isCompleted = !isDailyLimitMode && (session.status == SessionStatus.COMPLETED || session.isExpired)
+    val isAvailableBecausePausedOrBreak = !isDailyLimitMode && session.status == SessionStatus.ACTIVE && (session.isPaused || session.phase == SessionPhase.BREAK)
+    val isEnded = !isDailyLimitMode && (session.status != SessionStatus.ACTIVE || session.isExpired || isAvailableBecausePausedOrBreak)
+
+    val displaySeconds = if (
+        session.mode == SessionMode.STOPWATCH &&
+        session.phase == SessionPhase.FOCUS &&
+        session.status == SessionStatus.ACTIVE &&
+        !session.isExpired
+    ) {
+        elapsedFocusSeconds
+    } else {
+        remainingSeconds
+    }
+    val minutes = displaySeconds / 60
+    val seconds = displaySeconds % 60
     val formattedTime = String.format("%02d:%02d", minutes, seconds)
 
     Scaffold(
@@ -202,20 +270,35 @@ fun BlockScreenContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // Focus Shield / Completion Icon
                 Box(
                     modifier = Modifier
                         .size(88.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isEnded) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.errorContainer
+                            when {
+                                isDailyLimitMode -> Color(0xFFFFF3E0)
+                                isEnded -> Color(0xFFE8F5E9)
+                                else -> MaterialTheme.colorScheme.errorContainer
+                            }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isEnded) Icons.Default.CheckCircle else Icons.Default.Block,
-                        contentDescription = if (isEnded) "Session Complete" else "Blocked",
-                        tint = if (isEnded) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
+                        imageVector = when {
+                            isDailyLimitMode -> Icons.Default.HourglassBottom
+                            isEnded -> Icons.Default.CheckCircle
+                            else -> Icons.Default.Block
+                        },
+                        contentDescription = when {
+                            isDailyLimitMode -> "Daily Limit Reached"
+                            isEnded -> "Session Complete"
+                            else -> "Blocked"
+                        },
+                        tint = when {
+                            isDailyLimitMode -> Color(0xFFE65100)
+                            isEnded -> Color(0xFF2E7D32)
+                            else -> MaterialTheme.colorScheme.error
+                        },
                         modifier = Modifier.size(48.dp)
                     )
                 }
@@ -224,7 +307,9 @@ fun BlockScreenContent(
 
                 Text(
                     text = when {
+                        isDailyLimitMode -> "Daily Limit Reached"
                         isCompleted -> "Session Complete"
+                        isAvailableBecausePausedOrBreak -> if (session.isPaused) "Session Paused" else "Break Time"
                         isEnded -> "Session Ended"
                         else -> "App Blocked"
                     },
@@ -234,10 +319,11 @@ fun BlockScreenContent(
                 )
 
                 Text(
-                    text = if (isEnded) {
-                        "Your focus session has ended. This application is now unblocked."
-                    } else {
-                        "This application is paused for your focus session"
+                    text = when {
+                        isDailyLimitMode -> "You used ~$usedMinutesToday min of your $limitMinutesToday min daily limit today."
+                        isAvailableBecausePausedOrBreak -> "Your session is paused or on break. Selected apps are temporarily available."
+                        isEnded -> "Your focus session has ended. This application is now unblocked."
+                        else -> "This application is blocked during your focus session"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -247,7 +333,6 @@ fun BlockScreenContent(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // App Identity Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -304,105 +389,137 @@ fun BlockScreenContent(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Countdown Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                if (!isDailyLimitMode) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f))
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = when {
+                                        isCompleted -> "SESSION COMPLETE"
+                                        isAvailableBecausePausedOrBreak -> if (session.isPaused) "SESSION PAUSED" else "ON BREAK"
+                                        isEnded -> "SESSION ENDED"
+                                        session.mode == SessionMode.STOPWATCH -> "FOCUS TIME ELAPSED"
+                                        else -> "FOCUS TIME REMAINING"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
                             Text(
-                                text = when {
-                                    isCompleted -> "SESSION COMPLETE"
-                                    isEnded -> "SESSION ENDED"
-                                    else -> "FOCUS TIME REMAINING"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
+                                text = if (isCompleted || (isEnded && !isAvailableBecausePausedOrBreak)) "00:00" else formattedTime,
+                                style = MaterialTheme.typography.displayLarge.copy(fontFamily = FontFamily.Monospace),
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                letterSpacing = 1.sp
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            if (session.strictMode && !isEnded) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Strict Mode: Locked until timer ends",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            } else if (isEnded) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF2E7D32).copy(alpha = 0.12f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Color(0xFF2E7D32),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Unlocked — Ready to use",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF2E7D32)
+                                        )
+                                    }
+                                }
+                            }
                         }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = if (isEnded) "00:00" else formattedTime,
-                            style = MaterialTheme.typography.displayLarge.copy(fontFamily = FontFamily.Monospace),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Strict Mode status badge
-                        if (session.strictMode && !isEnded) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Strict Mode: Locked until timer ends",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                        } else if (isEnded) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF2E7D32).copy(alpha = 0.12f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = Color(0xFF2E7D32),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Unlocked — Ready to use",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF2E7D32)
-                                    )
-                                }
-                            }
+                    }
+                } else {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Resets at midnight (local time)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (emergencyUsesRemaining > 0) {
+                                    "$emergencyUsesRemaining temporary pass(es) remaining today ($emergencyUnlockMinutes min each)."
+                                } else {
+                                    "No temporary emergency passes remaining today."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
                         }
                     }
                 }
             }
 
-            // Pinned Action Buttons Footer (always visible even in compact split-screen height)
+            // Pinned Action Buttons Footer
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -426,8 +543,21 @@ fun BlockScreenContent(
                     )
                 }
 
-                // Early exit option ONLY if Strict Mode is OFF and session is active
-                if (!session.strictMode && session.status == SessionStatus.ACTIVE && !session.isExpired) {
+                if (isDailyLimitMode && emergencyUsesRemaining > 0 && onGrantEmergencyAccess != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { onGrantEmergencyAccess(blockedPackage) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(
+                            text = "Use Emergency Access (+${emergencyUnlockMinutes}m • $emergencyUsesRemaining left)",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else if (!isDailyLimitMode && !session.strictMode && session.status == SessionStatus.ACTIVE && !isEnded) {
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedButton(
                         onClick = { showCancelDialog = true },
@@ -446,7 +576,6 @@ fun BlockScreenContent(
         }
     }
 
-    // Confirmation dialog for non-strict early termination
     if (showCancelDialog) {
         AlertDialog(
             onDismissRequest = { showCancelDialog = false },

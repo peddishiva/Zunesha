@@ -5,4 +5,6 @@
     <string name="uninstall_guard_title">Zunesha is protected</string>
     <string name="uninstall_guard_subtitle">Uninstall protection is active while Strict Mode is running.</string>
     <string name="uninstall_guard_message">Your focus session must end before Zunesha can be removed.</string>
+    <string name="usage_access_description">Zunesha uses Usage Access locally on your device to calculate today\'s screen time and enforce your daily app limits. Usage data never leaves your device.</string>
+    <string name="notifications_description">Zunesha uses notifications for scheduled focus start/skip prompts and daily app-limit reminders.</string>
 </resources>
