@@ -9,20 +9,16 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.example.appblock.receiver.BlockExpirationReceiver
+import com.example.appblock.receiver.ScheduleReceiver
 
 /**
- * Manages OS-level alarm scheduling for timer expiration using AlarmManager.
- * Ensures unsuspension triggers even when App Block is killed or in the background.
- *
- * Implements graceful degradation for Android 12+ (API 31+) exact alarm permission:
- * - Checks canScheduleExactAlarms() before calling setExactAndAllowWhileIdle
- * - Catches SecurityException if permission is revoked or rejected by OEM
- * - Falls back to setAndAllowWhileIdle() without crashing
- * - endTimeMillis remains the authoritative clock source of truth
+ * Manages OS-level alarm scheduling for timer/phase expiration and local focus schedules
+ * using AlarmManager with graceful fallback when SCHEDULE_EXACT_ALARM is denied.
  */
 class TimerManager(
     private val context: Context,
-    private val alarmManager: AlarmManager? = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+    private val alarmManager: AlarmManager? = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager,
+    internal var clockProvider: () -> Long = { System.currentTimeMillis() }
 ) {
 
     companion object {
@@ -33,13 +29,12 @@ class TimerManager(
         const val EXTRA_EXPIRATION_TIME_MS = "extra_expiration_time_ms"
         const val EXTRA_SESSION_ID = "extra_session_id"
         private const val REQUEST_CODE = 9001
+
+        const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
+        const val EXTRA_SCHEDULED_TIME_MS = "extra_scheduled_time_ms"
+        private const val REQUEST_CODE_SCHEDULE = 9101
     }
 
-    /**
-     * Checks if the app currently has permission to schedule exact alarms.
-     * On Android 12+ (API 31+), delegates to AlarmManager.canScheduleExactAlarms().
-     * On earlier Android versions, always returns true.
-     */
     fun canScheduleExactAlarms(): Boolean {
         val am = alarmManager ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -54,11 +49,6 @@ class TimerManager(
         }
     }
 
-    /**
-     * Creates an Intent to open the system Settings screen where the user can grant
-     * "Alarms & reminders" (SCHEDULE_EXACT_ALARM) permission on Android 12+.
-     * Returns null on Android 11 and lower.
-     */
     fun getExactAlarmSettingsIntent(): Intent? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
@@ -70,10 +60,19 @@ class TimerManager(
         }
     }
 
-    /**
-     * Schedules OS alarm to trigger expiration when the timer reaches zero.
-     * Gracefully handles cases where exact alarm access is unavailable or denied.
-     */
+    fun getNotificationSettingsIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
+
     fun scheduleExpiration(
         triggerAtMillis: Long,
         targetPackage: String,
@@ -85,7 +84,7 @@ class TimerManager(
             return
         }
 
-        val now = System.currentTimeMillis()
+        val now = clockProvider()
         if (triggerAtMillis <= now) {
             Log.w(TAG, "Expiration trigger time is in the past ($triggerAtMillis <= $now). Triggering immediate expiration.")
             triggerImmediateExpiration(targetPackage, appName, triggerAtMillis, sessionId)
@@ -113,39 +112,80 @@ class TimerManager(
             "Scheduling OS alarm for package '$targetPackage' at $triggerAtMillis (in ${secondsUntilExpire}s)"
         )
 
-        val exactPermitted = canScheduleExactAlarms()
+        scheduleSingleAlarm(triggerAtMillis, pendingIntent, "expiration")
+    }
 
+    fun scheduleFocusScheduleAlarm(
+        triggerAtMillis: Long,
+        scheduleId: String
+    ) {
+        if (alarmManager == null || scheduleId.isBlank()) return
+        val intent = Intent(context, ScheduleReceiver::class.java).apply {
+            action = ScheduleReceiver.ACTION_TRIGGER_SCHEDULE
+            putExtra(EXTRA_SCHEDULE_ID, scheduleId)
+            putExtra(EXTRA_SCHEDULED_TIME_MS, triggerAtMillis)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_SCHEDULE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleSingleAlarm(triggerAtMillis, pendingIntent, "schedule($scheduleId)")
+    }
+
+    fun cancelFocusScheduleAlarm() {
+        val am = alarmManager ?: return
+        val intent = Intent(context, ScheduleReceiver::class.java).apply {
+            action = ScheduleReceiver.ACTION_TRIGGER_SCHEDULE
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_SCHEDULE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        try {
+            am.cancel(pendingIntent)
+            pendingIntent.cancel()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error canceling schedule alarm: ${e.message}")
+        }
+    }
+
+    private fun scheduleSingleAlarm(triggerAtMillis: Long, pendingIntent: PendingIntent, label: String) {
+        val am = alarmManager ?: return
+        val exactPermitted = canScheduleExactAlarms()
         try {
             if (exactPermitted) {
-                alarmManager.setExactAndAllowWhileIdle(
+                am.setExactAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     triggerAtMillis,
                     pendingIntent
                 )
-                Log.i(TAG, "AlarmManager exact alarm scheduled successfully (setExactAndAllowWhileIdle)")
+                Log.i(TAG, "AlarmManager exact alarm scheduled successfully for $label (setExactAndAllowWhileIdle)")
             } else {
-                Log.w(TAG, "Exact alarm permission not granted. Falling back to setAndAllowWhileIdle.")
-                alarmManager.setAndAllowWhileIdle(
+                Log.w(TAG, "Exact alarm permission not granted. Falling back to setAndAllowWhileIdle for $label.")
+                am.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     triggerAtMillis,
                     pendingIntent
                 )
-                Log.i(TAG, "AlarmManager inexact alarm scheduled successfully (fallback)")
+                Log.i(TAG, "AlarmManager inexact alarm scheduled successfully for $label (fallback)")
             }
         } catch (se: SecurityException) {
-            Log.w(TAG, "SecurityException scheduling exact alarm. Falling back to setAndAllowWhileIdle.", se)
+            Log.w(TAG, "SecurityException scheduling exact alarm for $label. Falling back to setAndAllowWhileIdle.", se)
             try {
-                alarmManager.setAndAllowWhileIdle(
+                am.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     triggerAtMillis,
                     pendingIntent
                 )
-                Log.i(TAG, "Fallback alarm scheduled successfully after SecurityException")
             } catch (fallbackEx: Exception) {
-                Log.e(TAG, "Failed to schedule fallback alarm. Expiration will still reconcile via clock.", fallbackEx)
+                Log.e(TAG, "Failed to schedule fallback alarm for $label.", fallbackEx)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Unexpected error scheduling alarm. Expiration will still reconcile via clock.", e)
+            Log.e(TAG, "Unexpected error scheduling alarm for $label.", e)
         }
     }
 
@@ -169,9 +209,6 @@ class TimerManager(
         }
     }
 
-    /**
-     * Cancels any pending expiration alarm.
-     */
     fun cancelExpiration() {
         if (alarmManager == null) return
 

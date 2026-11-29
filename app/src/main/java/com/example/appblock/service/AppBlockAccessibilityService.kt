@@ -5,18 +5,31 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import com.example.BuildConfig
+import com.example.appblock.data.BlockPreferences
+import com.example.appblock.domain.AppLimitsManager
 import com.example.appblock.domain.FocusSessionManager
+import com.example.appblock.domain.SessionActionResult
 import com.example.appblock.guard.UninstallGuardController
+import com.example.appblock.model.BlockReason
+import com.example.appblock.model.DailyLimitEvaluation
+import com.example.appblock.model.FocusSession
 import com.example.appblock.overlay.BlockOverlayController
 import com.example.appblock.ui.BlockScreenActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/**
- * Data class representing a blocked application window identified in multi-window mode.
- */
 data class BlockedWindowTarget(
     val packageName: String,
     val bounds: Rect,
@@ -26,37 +39,28 @@ data class BlockedWindowTarget(
 
 /**
  * Android AccessibilityService responsible for foreground and multi-window application detection,
- * as well as Strict Mode Uninstall Guard enforcement.
+ * Daily Limit window enforcement, and Strict Mode Uninstall Guard enforcement.
  *
- * Multi-Window & Privacy Architecture:
- * - Uses getWindows() and AccessibilityWindowInfo to enumerate interactive windows in split-screen
- *   and floating/pop-up window configurations.
- * - Window-level enforcement: When a blocked application is detected in split-screen or floating mode,
- *   coordinates with [BlockOverlayController] using TYPE_APPLICATION_OVERLAY to cover the exact
- *   window bounds and intercept all touch events.
- * - Uninstall Guard: Coordinates with [UninstallGuardController] during Strict Mode to intercept
- *   uninstall dialogs/app-info targeting Zunesha without touching unrelated settings or other apps.
- * - STRICT PRIVACY GUARANTEE: Does NOT read user messages, passwords, typed text, or notifications,
- *   and does not perform general hierarchy traversal across apps.
- * - Reads window.root.packageName and public window.title metadata, plus a bounded header-only check
- *   on Settings "App info" windows during Strict Mode solely to identify whether App Info is for Zunesha.
- * - Debounces rapid consecutive duplicate window/state events to maintain a stable blocking UI.
+ * Strictly privacy-bounded: reads window.root.packageName and window.title metadata (plus bounded
+ * Strict Mode header check on recognized Settings App Info screens). Never inspects user messages,
+ * passwords, typed text, or notifications.
  */
 class AppBlockAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "AppBlockAccessService"
         const val EVENT_DEBOUNCE_MS = 500L
+        internal const val LIMIT_RECHECK_INTERVAL_MS = 15_000L
     }
 
     private lateinit var sessionManager: FocusSessionManager
     private lateinit var internalOverlayController: BlockOverlayController
     private lateinit var internalUninstallGuardController: UninstallGuardController
+    private var appLimitsManager: AppLimitsManager? = null
 
     private var lastBlockedPackage: String? = null
     private var lastBlockTriggerTime: Long = 0L
 
-    // Test instrumentation hooks (internal for Robolectric unit tests)
     internal var blockLaunchCount: Int = 0
         private set
     internal var lastEnforcedPackage: String? = null
@@ -64,8 +68,12 @@ class AppBlockAccessibilityService : AccessibilityService() {
     internal var windowListProvider: (() -> List<AccessibilityWindowInfo>?)? = null
     internal var customPackageName: String? = null
     internal var launchBlockActivityAction: ((String) -> Unit)? = null
+    internal var launchLimitBlockActivityAction: ((DailyLimitEvaluation) -> Unit)? = null
     internal var testOverlayController: BlockOverlayController? = null
     internal var testUninstallGuardController: UninstallGuardController? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val windowReconcileRunnable = Runnable { reconcileBlockedWindows() }
+    private var limitMonitorScope: CoroutineScope? = null
 
     val overlayController: BlockOverlayController?
         get() = testOverlayController ?: if (::internalOverlayController.isInitialized) internalOverlayController else null
@@ -74,29 +82,35 @@ class AppBlockAccessibilityService : AccessibilityService() {
         get() = testUninstallGuardController ?: if (::internalUninstallGuardController.isInitialized) internalUninstallGuardController else null
 
     private val ownPackage: String
-        get() = customPackageName ?: try { applicationContext.packageName } catch (e: Exception) { "com.example.appblock" }
+        get() = customPackageName ?: try { applicationContext.packageName } catch (_: Exception) { "com.example.appblock" }
 
     override fun onCreate() {
         super.onCreate()
-        sessionManager = FocusSessionManager(applicationContext)
+        val prefs = BlockPreferences(applicationContext)
+        sessionManager = FocusSessionManager(applicationContext, prefs)
+        appLimitsManager = AppLimitsManager(applicationContext, prefs)
         internalOverlayController = BlockOverlayController(
             context = this,
             accessibilityService = this
         ).apply {
-            isSessionStillActive = { sessionManager.isSessionActive() }
+            isSessionStillActive = { sessionManager.isBlockingActive() }
             onSessionExpired = { reconcileBlockedWindows() }
+            onEmergencyAccessRequested = { pkg ->
+                val res = appLimitsManager?.grantEmergencyAccess(pkg)
+                if (res is SessionActionResult.Success) {
+                    hideOverlay()
+                }
+            }
         }
         internalUninstallGuardController = UninstallGuardController(this, this)
         Log.i(TAG, "AppBlockAccessibilityService created and initialized.")
     }
 
-    /**
-     * Visible for testing: inject custom session manager, overlay controller, and uninstall guard
-     */
     internal fun initForTesting(
         manager: FocusSessionManager,
         overlayCtrl: BlockOverlayController? = null,
-        guardCtrl: UninstallGuardController? = null
+        guardCtrl: UninstallGuardController? = null,
+        limitsMgr: AppLimitsManager? = null
     ) {
         this.sessionManager = manager
         if (overlayCtrl != null) {
@@ -104,6 +118,9 @@ class AppBlockAccessibilityService : AccessibilityService() {
         }
         if (guardCtrl != null) {
             this.testUninstallGuardController = guardCtrl
+        }
+        if (limitsMgr != null) {
+            this.appLimitsManager = limitsMgr
         }
     }
 
@@ -117,14 +134,22 @@ class AppBlockAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 1. Session must be actively running
-        if (!sessionManager.isSessionActive()) {
-            overlayController?.hideOverlay()
-            uninstallGuardController?.hideProtectionOverlay()
-            return
+        val sessionActive = sessionManager.isSessionActive()
+        val hasLimitsConfigured = try {
+            appLimitsManager?.getAllLimits()?.isNotEmpty() == true
+        } catch (_: Exception) {
+            false
         }
 
-        if (BuildConfig.DEBUG) {
+        if (!sessionActive) {
+            uninstallGuardController?.hideProtectionOverlay()
+            if (!hasLimitsConfigured) {
+                overlayController?.hideOverlay()
+                return
+            }
+        }
+
+        if (BuildConfig.DEBUG && sessionActive) {
             val currentSession = sessionManager.getCurrentSession()
             if (currentSession.strictMode) {
                 Log.d(
@@ -134,38 +159,35 @@ class AppBlockAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 2. Multi-window, floating-window, and Uninstall Guard reconciliation first
         val handledByWindows = reconcileBlockedWindows()
 
-        // 3. Fallback direct event detection when window enumeration had no matching window
         val ownPkg = ownPackage
         val eventPackage = event.packageName?.toString()
-        if (!handledByWindows &&
-            eventPackage != null &&
-            eventPackage != ownPkg &&
-            sessionManager.isPackageBlocked(eventPackage)
-        ) {
-            enforceBlockActivity(eventPackage)
+        if (!handledByWindows && eventPackage != null && eventPackage != ownPkg) {
+            if (sessionManager.isPackageBlocked(eventPackage)) {
+                enforceBlockActivity(eventPackage)
+            } else {
+                val limitEval = appLimitsManager?.evaluatePackage(eventPackage)
+                if (limitEval != null) {
+                    appLimitsManager?.checkAndNotifyReminder(limitEval)
+                    if (limitEval.shouldBlockNow) {
+                        enforceLimitBlockActivity(limitEval)
+                    }
+                }
+            }
         }
     }
 
-    /**
-     * Enumerates interactive windows via public AccessibilityService API.
-     * Reconciles window overlays with blocked windows visible in split-screen/floating windows,
-     * and evaluates Uninstall Guard during Strict Mode sessions.
-     *
-     * Privacy: Only inspects window.root.packageName and window.title. Never traverses
-     * or inspects node text, inputs, or content.
-     */
-    fun reconcileBlockedWindows(): Boolean {
-        if (!sessionManager.isSessionActive()) {
-            overlayController?.hideOverlay()
-            uninstallGuardController?.hideProtectionOverlay()
-            return false
+    fun reconcileBlockedWindows(precomputedLimits: Map<String, DailyLimitEvaluation> = emptyMap()): Boolean {
+        val currentSession = sessionManager.reconcileSessionState()
+        val sessionBlockingActive = currentSession.isBlockingActiveAt()
+        val configuredLimits = try {
+            appLimitsManager?.getAllLimits().orEmpty()
+        } catch (_: Exception) {
+            emptyList()
         }
 
-        val currentSession = sessionManager.getCurrentSession()
-        if (!currentSession.isActive) {
+        if (!sessionBlockingActive && configuredLimits.isEmpty()) {
             overlayController?.hideOverlay()
             uninstallGuardController?.hideProtectionOverlay()
             return false
@@ -178,8 +200,7 @@ class AppBlockAccessibilityService : AccessibilityService() {
             return false
         }
 
-        // Strict Mode Uninstall Guard reconciliation
-        if (currentSession.strictMode) {
+        if (currentSession.strictMode && !currentSession.isExpiredAt(System.currentTimeMillis())) {
             uninstallGuardController?.reconcileWindows(currentWindows, currentSession)
         } else {
             uninstallGuardController?.hideProtectionOverlay()
@@ -187,47 +208,71 @@ class AppBlockAccessibilityService : AccessibilityService() {
 
         val ownPkg = ownPackage
         var blockedTarget: BlockedWindowTarget? = null
+        var limitEvalForTarget: DailyLimitEvaluation? = null
 
-        for (window in currentWindows) {
-            val target = inspectWindowForBlockedPackage(
-                window = window,
-                activeBlockedPackages = currentSession.blockedPackages,
-                ownPackageName = ownPkg
-            )
+        // 1. Focus Session blocks take highest precedence
+        if (sessionBlockingActive) {
+            for (window in currentWindows) {
+                val target = inspectWindowForBlockedPackage(
+                    window = window,
+                    activeBlockedPackages = currentSession.blockedPackages,
+                    ownPackageName = ownPkg
+                )
+                if (target != null) {
+                    blockedTarget = target
+                    break
+                }
+            }
+        }
 
-            if (target != null) {
-                blockedTarget = target
-                break
+        // 2. If not blocked by Focus Session, check Daily App Limits
+        if (blockedTarget == null && configuredLimits.isNotEmpty()) {
+            val limitedPackages = configuredLimits.map { it.packageName }.toSet()
+            for (window in currentWindows) {
+                val candidate = inspectWindowForBlockedPackage(
+                    window = window,
+                    activeBlockedPackages = limitedPackages,
+                    ownPackageName = ownPkg
+                ) ?: continue
+                val eval = precomputedLimits[candidate.packageName]
+                    ?: appLimitsManager?.evaluatePackage(candidate.packageName) ?: continue
+                appLimitsManager?.checkAndNotifyReminder(eval)
+                if (eval.shouldBlockNow) {
+                    blockedTarget = candidate
+                    limitEvalForTarget = eval
+                    break
+                }
             }
         }
 
         if (blockedTarget != null) {
             Log.i(
                 TAG,
-                "Blocked window detected in interactive windows: ${blockedTarget.packageName} at bounds ${blockedTarget.bounds}"
+                "Blocked window detected (${if (limitEvalForTarget != null) "DAILY_LIMIT" else "FOCUS_SESSION"}): ${blockedTarget.packageName} at bounds ${blockedTarget.bounds}"
             )
-            // 1. Window-level enforcement: Display touch-intercepting overlay over blocked bounds
             var overlayShown = false
             overlayController?.let { ctrl ->
                 if (ctrl.canDrawOverlays()) {
                     overlayShown = ctrl.showOrUpdateOverlay(
                         packageName = blockedTarget.packageName,
                         bounds = blockedTarget.bounds,
-                        session = currentSession
+                        session = currentSession,
+                        dailyLimitEvaluation = limitEvalForTarget
                     )
                 }
             }
 
-            // 2. Activity-level enforcement: avoid covering companion apps or stealing focus
-            //    behind floating windows when the window-level overlay already covers the pane.
             val preferOverlayOnly = overlayShown &&
                 hasMultiWindowCompanion(blockedTarget, currentWindows, ownPkg)
             if (!preferOverlayOnly) {
-                enforceBlockActivity(blockedTarget.packageName)
+                if (limitEvalForTarget != null) {
+                    enforceLimitBlockActivity(limitEvalForTarget)
+                } else {
+                    enforceBlockActivity(blockedTarget.packageName)
+                }
             }
             return true
         } else {
-            // No blocked window currently visible on screen -> hide overlay
             if (overlayController?.isShowing == true) {
                 overlayController?.hideOverlay()
             }
@@ -246,7 +291,7 @@ class AppBlockAccessibilityService : AccessibilityService() {
             if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val pkg = try {
                 window.root?.packageName?.toString()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 null
             } ?: continue
             if (pkg == ownPkg || pkg == blockedTarget.packageName) continue
@@ -263,7 +308,7 @@ class AppBlockAccessibilityService : AccessibilityService() {
             val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             packageManager?.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
                 ?.activityInfo?.packageName
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -278,7 +323,7 @@ class AppBlockAccessibilityService : AccessibilityService() {
     private fun isSubScreenBounds(bounds: Rect): Boolean {
         val dm = try {
             resources?.displayMetrics
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
         val screenWidth = dm?.widthPixels ?: 1080
@@ -288,17 +333,8 @@ class AppBlockAccessibilityService : AccessibilityService() {
             bounds.height() < (screenHeight * 0.85f).toInt()
     }
 
-    /**
-     * Backward-compatible alias for unit test suite.
-     */
-    fun detectBlockedVisibleWindows(): Boolean {
-        return reconcileBlockedWindows()
-    }
+    fun detectBlockedVisibleWindows(): Boolean = reconcileBlockedWindows()
 
-    /**
-     * Evaluates a single AccessibilityWindowInfo for a blocked package.
-     * Returns BlockedWindowTarget with exact screen bounds if blocked, or null if allowed/ignored.
-     */
     fun inspectWindowForBlockedPackage(
         window: AccessibilityWindowInfo,
         activeBlockedPackages: Set<String>,
@@ -306,36 +342,28 @@ class AppBlockAccessibilityService : AccessibilityService() {
     ): BlockedWindowTarget? {
         val rootNode = try {
             window.root
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         } ?: return null
 
-        // Strictly read only the package name metadata
         val packageName = try {
             rootNode.packageName?.toString()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         } ?: return null
 
-        // Ignore App Block's own application window
-        if (packageName == ownPackageName) {
-            return null
-        }
+        if (packageName == ownPackageName) return null
 
         if (activeBlockedPackages.contains(packageName)) {
             val bounds = Rect()
             try {
                 window.getBoundsInScreen(bounds)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // ignore
             }
             if (bounds.width() <= 0 || bounds.height() <= 0) {
                 bounds.set(0, 0, 1080, 2400)
             }
-            Log.d(
-                TAG,
-                "Blocked window candidate: pkg=$packageName, id=${window.id}, type=${window.type}, bounds=$bounds, active=${window.isActive}, focused=${window.isFocused}"
-            )
             return BlockedWindowTarget(
                 packageName = packageName,
                 bounds = bounds,
@@ -346,14 +374,9 @@ class AppBlockAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /**
-     * Enforces the blocking screen activity for the detected blocked package.
-     * Deduplicates and debounces rapid successive events to prevent activity stack recreation.
-     */
     fun enforceBlockActivity(packageName: String): Boolean {
         val now = System.currentTimeMillis()
         if (packageName == lastBlockedPackage && (now - lastBlockTriggerTime) < EVENT_DEBOUNCE_MS) {
-            Log.d(TAG, "Debounced duplicate activity block request for $packageName")
             return false
         }
 
@@ -361,8 +384,6 @@ class AppBlockAccessibilityService : AccessibilityService() {
         lastBlockTriggerTime = now
         blockLaunchCount++
         lastEnforcedPackage = packageName
-
-        Log.i(TAG, "Launching BlockScreenActivity for package: $packageName")
 
         val customAction = launchBlockActivityAction
         if (customAction != null) {
@@ -372,25 +393,58 @@ class AppBlockAccessibilityService : AccessibilityService() {
                 val blockIntent = Intent(this, BlockScreenActivity::class.java).apply {
                     addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
                     )
                     putExtra(BlockScreenActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+                    putExtra(BlockScreenActivity.EXTRA_BLOCK_REASON, BlockReason.FOCUS_SESSION.name)
                 }
                 startActivity(blockIntent)
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to launch BlockScreenActivity for package $packageName", e)
+                Log.e(TAG, "Failed to launch BlockScreenActivity for $packageName", e)
             }
         }
         return true
     }
 
-    /**
-     * Backward-compatible alias for unit test suite.
-     */
-    fun enforceBlock(packageName: String): Boolean {
-        return enforceBlockActivity(packageName)
+    internal fun enforceLimitBlockActivity(evaluation: DailyLimitEvaluation): Boolean {
+        val now = System.currentTimeMillis()
+        if (evaluation.packageName == lastBlockedPackage && (now - lastBlockTriggerTime) < EVENT_DEBOUNCE_MS) {
+            return false
+        }
+
+        lastBlockedPackage = evaluation.packageName
+        lastBlockTriggerTime = now
+        blockLaunchCount++
+        lastEnforcedPackage = evaluation.packageName
+
+        val customLimitAction = launchLimitBlockActivityAction
+        if (customLimitAction != null) {
+            customLimitAction(evaluation)
+        } else {
+            try {
+                val blockIntent = Intent(this, BlockScreenActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                    putExtra(BlockScreenActivity.EXTRA_BLOCKED_PACKAGE, evaluation.packageName)
+                    putExtra(BlockScreenActivity.EXTRA_BLOCK_REASON, BlockReason.DAILY_LIMIT.name)
+                    putExtra(BlockScreenActivity.EXTRA_LIMIT_USED_MINUTES, (evaluation.usedMillisToday / 60_000L).toInt())
+                    putExtra(BlockScreenActivity.EXTRA_LIMIT_MINUTES, evaluation.limit.dailyLimitMinutes)
+                    putExtra(BlockScreenActivity.EXTRA_EMERGENCY_REMAINING, evaluation.limit.remainingEmergencyUses())
+                    putExtra(BlockScreenActivity.EXTRA_EMERGENCY_MINUTES, evaluation.limit.emergencyUnlockMinutes)
+                }
+                startActivity(blockIntent)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to launch limit BlockScreenActivity for ${evaluation.packageName}", e)
+            }
+        }
+        return true
     }
+
+    fun enforceBlock(packageName: String): Boolean = enforceBlockActivity(packageName)
 
     private fun getAllInteractiveWindows(): List<AccessibilityWindowInfo> {
         val custom = windowListProvider?.invoke()
@@ -398,32 +452,66 @@ class AppBlockAccessibilityService : AccessibilityService() {
 
         val defaultWindows = try {
             windows
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
+        if (!defaultWindows.isNullOrEmpty()) return defaultWindows
 
-        if (!defaultWindows.isNullOrEmpty()) {
-            return defaultWindows
-        }
-
-        // Fallback for multi-display environments (Android 11 / API 30+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 val allDisplays = windowsOnAllDisplays
                 val combined = mutableListOf<AccessibilityWindowInfo>()
                 for (i in 0 until allDisplays.size()) {
-                    val list = allDisplays.valueAt(i)
-                    if (list != null) {
-                        combined.addAll(list)
-                    }
+                    allDisplays.valueAt(i)?.let { combined.addAll(it) }
                 }
                 if (combined.isNotEmpty()) return combined
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to query windowsOnAllDisplays: ${e.message}")
             }
         }
-
         return defaultWindows ?: emptyList()
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        limitMonitorScope?.cancel()
+        limitMonitorScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope ->
+            scope.launch {
+                while (isActive) {
+                    delay(LIMIT_RECHECK_INTERVAL_MS)
+                    try {
+                        recheckVisibleLimits()
+                    } catch (e: Exception) {
+                        if (!isActive) throw e
+                        Log.w(TAG, "Unable to recheck daily limits", e)
+                    }
+                }
+            }
+        }
+        FocusSessionManager.registerWindowReconcileListener {
+            mainHandler.removeCallbacks(windowReconcileRunnable)
+            mainHandler.post(windowReconcileRunnable)
+        }
+        Log.i(TAG, "AppBlockAccessibilityService connected.")
+    }
+
+    /** Window events alone do not fire when a user remains in the same app. */
+    private suspend fun recheckVisibleLimits() {
+        val manager = appLimitsManager ?: return
+        val limits = withContext(Dispatchers.IO) { manager.getAllLimits() }
+        if (limits.isEmpty()) return
+        val targets = limits.map { it.packageName }.toSet()
+        val visiblePackages = getAllInteractiveWindows().mapNotNull { window ->
+            inspectWindowForBlockedPackage(window, targets, ownPackage)?.packageName
+        }.distinct()
+        if (visiblePackages.isEmpty()) return
+        val evaluations = withContext(Dispatchers.IO) {
+            visiblePackages.mapNotNull { manager.evaluatePackage(it) }.associateBy { it.packageName }
+        }
+        // The user may have changed the limit or permission while the query was running.
+        val current = withContext(Dispatchers.IO) { manager.getAllLimits().associateBy { it.packageName } }
+        val valid = evaluations.filter { (pkg, evaluation) -> current[pkg] == evaluation.limit }
+        if (valid.isNotEmpty() && manager.hasUsageAccess()) reconcileBlockedWindows(valid)
     }
 
     override fun onInterrupt() {
@@ -432,8 +520,20 @@ class AppBlockAccessibilityService : AccessibilityService() {
         uninstallGuardController?.hideProtectionOverlay()
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        limitMonitorScope?.cancel()
+        limitMonitorScope = null
+        mainHandler.removeCallbacks(windowReconcileRunnable)
+        FocusSessionManager.registerWindowReconcileListener(null)
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        limitMonitorScope?.cancel()
+        limitMonitorScope = null
+        mainHandler.removeCallbacks(windowReconcileRunnable)
+        FocusSessionManager.registerWindowReconcileListener(null)
         overlayController?.hideOverlay()
         uninstallGuardController?.hideProtectionOverlay()
         Log.i(TAG, "AppBlockAccessibilityService destroyed.")

@@ -12,6 +12,7 @@ sealed class SessionActionResult {
  * Enforces Strict Mode at the application/domain state layer.
  * While Strict Mode is active:
  * - Reject cancelSession()
+ * - Reject pauseSession() / taking manual unscheduled breaks / skipping breaks early
  * - Reject modifyBlockedApps()
  * - Reject changeDuration()
  * - Reject changing Strict Mode
@@ -19,8 +20,12 @@ sealed class SessionActionResult {
  */
 class StrictModeController {
 
-    fun canCancelSession(session: FocusSession): SessionActionResult {
-        if (session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpired) {
+    private fun isStrictLocked(session: FocusSession, nowMs: Long = System.currentTimeMillis()): Boolean {
+        return session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpiredAt(nowMs)
+    }
+
+    fun canCancelSession(session: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (isStrictLocked(session, nowMs)) {
             return SessionActionResult.Rejected(
                 "Strict Mode is active. Session cannot be cancelled until the timer expires."
             )
@@ -28,8 +33,35 @@ class StrictModeController {
         return SessionActionResult.Success
     }
 
-    fun canModifyBlockedApps(session: FocusSession): SessionActionResult {
-        if (session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpired) {
+    fun canPauseSession(session: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpiredAt(nowMs)) {
+            return SessionActionResult.Rejected(
+                "Strict Mode sessions cannot be paused."
+            )
+        }
+        return SessionActionResult.Success
+    }
+
+    fun canTakeManualBreak(session: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpiredAt(nowMs)) {
+            return SessionActionResult.Rejected(
+                "Strict Mode sessions cannot start an early break until the focus round ends."
+            )
+        }
+        return SessionActionResult.Success
+    }
+
+    fun canSkipBreak(session: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpiredAt(nowMs)) {
+            return SessionActionResult.Rejected(
+                "Strict Mode break timers run automatically until the full session finishes."
+            )
+        }
+        return SessionActionResult.Success
+    }
+
+    fun canModifyBlockedApps(session: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (isStrictLocked(session, nowMs)) {
             return SessionActionResult.Rejected(
                 "Strict Mode is active. Blocked apps cannot be modified during an active session."
             )
@@ -37,8 +69,8 @@ class StrictModeController {
         return SessionActionResult.Success
     }
 
-    fun canChangeDuration(session: FocusSession): SessionActionResult {
-        if (session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpired) {
+    fun canChangeDuration(session: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (isStrictLocked(session, nowMs)) {
             return SessionActionResult.Rejected(
                 "Strict Mode is active. Duration cannot be changed during an active session."
             )
@@ -46,8 +78,8 @@ class StrictModeController {
         return SessionActionResult.Success
     }
 
-    fun canChangeStrictMode(session: FocusSession): SessionActionResult {
-        if (session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpired) {
+    fun canChangeStrictMode(session: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (isStrictLocked(session, nowMs)) {
             return SessionActionResult.Rejected(
                 "Strict Mode is active and cannot be toggled off while a session is running."
             )
@@ -55,8 +87,8 @@ class StrictModeController {
         return SessionActionResult.Success
     }
 
-    fun canStartSession(currentSession: FocusSession): SessionActionResult {
-        if (currentSession.status == SessionStatus.ACTIVE && currentSession.strictMode && !currentSession.isExpired) {
+    fun canStartSession(currentSession: FocusSession, nowMs: Long = System.currentTimeMillis()): SessionActionResult {
+        if (isStrictLocked(currentSession, nowMs)) {
             return SessionActionResult.Rejected(
                 "A strict focus session is currently in progress."
             )
