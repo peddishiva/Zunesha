@@ -276,8 +276,8 @@ fun BlockScreenContent(
                         .clip(CircleShape)
                         .background(
                             when {
-                                isDailyLimitMode -> Color(0xFFFFF3E0)
-                                isEnded -> Color(0xFFE8F5E9)
+                                isDailyLimitMode -> com.example.ui.theme.LocalZuneshaColors.current.warningContainer
+                                isEnded -> com.example.ui.theme.LocalZuneshaColors.current.successContainer
                                 else -> MaterialTheme.colorScheme.errorContainer
                             }
                         ),
@@ -295,8 +295,8 @@ fun BlockScreenContent(
                             else -> "Blocked"
                         },
                         tint = when {
-                            isDailyLimitMode -> Color(0xFFE65100)
-                            isEnded -> Color(0xFF2E7D32)
+                            isDailyLimitMode -> com.example.ui.theme.LocalZuneshaColors.current.onWarningContainer
+                            isEnded -> com.example.ui.theme.LocalZuneshaColors.current.onSuccessContainer
                             else -> MaterialTheme.colorScheme.error
                         },
                         modifier = Modifier.size(48.dp)
@@ -347,7 +347,7 @@ fun BlockScreenContent(
                         if (blockedAppIcon != null) {
                             Image(
                                 bitmap = blockedAppIcon.toBitmap(120, 120).asImageBitmap(),
-                                contentDescription = blockedAppName,
+                                contentDescription = null,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(RoundedCornerShape(12.dp))
@@ -376,13 +376,6 @@ fun BlockScreenContent(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            if (blockedPackage.isNotEmpty()) {
-                                Text(
-                                    text = blockedPackage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                     }
                 }
@@ -462,7 +455,7 @@ fun BlockScreenContent(
                             } else if (isEnded) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color(0xFF2E7D32).copy(alpha = 0.12f)
+                                    color = com.example.ui.theme.LocalZuneshaColors.current.successContainer
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -471,7 +464,7 @@ fun BlockScreenContent(
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
                                             contentDescription = null,
-                                            tint = Color(0xFF2E7D32),
+                                            tint = com.example.ui.theme.LocalZuneshaColors.current.onSuccessContainer,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -479,7 +472,7 @@ fun BlockScreenContent(
                                             text = "Unlocked — Ready to use",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF2E7D32)
+                                            color = com.example.ui.theme.LocalZuneshaColors.current.onSuccessContainer
                                         )
                                     }
                                 }

@@ -83,7 +83,6 @@ class BlockScreenActivityTest {
         ActivityScenario.launch<BlockScreenActivity>(intent1).use { scenario ->
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Instagram").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithText("com.instagram.android").performScrollTo().assertIsDisplayed()
 
             // Reuse Activity for second app
             val intent2 = Intent(context, BlockScreenActivity::class.java).apply {
@@ -94,7 +93,6 @@ class BlockScreenActivityTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Alpha Reader").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithText("com.zeta.reader").performScrollTo().assertIsDisplayed()
             assertEquals(0, composeRule.onAllNodesWithText("Instagram").fetchSemanticsNodes().size)
 
             // Reuse Activity for missing/uninstalled package -> previous name/icon must be cleared
@@ -106,7 +104,7 @@ class BlockScreenActivityTest {
             }
             composeRule.waitForIdle()
             assertEquals(0, composeRule.onAllNodesWithText("Alpha Reader").fetchSemanticsNodes().size)
-            assertEquals(2, composeRule.onAllNodesWithText("com.missing.deleted.app").fetchSemanticsNodes().size)
+            composeRule.onNodeWithText("com.missing.deleted.app").performScrollTo().assertIsDisplayed()
         }
     }
 }

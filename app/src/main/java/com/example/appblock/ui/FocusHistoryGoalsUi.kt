@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,17 +16,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.appblock.domain.DailyGoalProgress
 import com.example.appblock.model.SessionHistoryEntry
 import com.example.appblock.model.SessionMode
 import com.example.appblock.model.SessionOutcome
+import com.example.ui.theme.LocalZuneshaColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,7 +61,13 @@ fun SessionCompleteSummaryScreen(
 
     var noteText by remember(entryId) { mutableStateOf(summary?.note ?: uiState.session.note) }
     var selectedTags by remember(entryId) { mutableStateOf(summary?.tags ?: uiState.session.tags) }
-    var noteSavedFeedback by remember { mutableStateOf(false) }
+    var noteSavedFeedback by remember(entryId) { mutableStateOf(false) }
+    val summaryTitle = when (summary?.outcome) {
+        SessionOutcome.CANCELLED -> "Session ended early"
+        SessionOutcome.INTERRUPTED -> "Session interrupted"
+        SessionOutcome.COMPLETED -> "Focus session complete"
+        null -> "Focus session ended"
+    }
 
     Column(
         modifier = modifier
@@ -76,13 +85,13 @@ fun SessionCompleteSummaryScreen(
                 modifier = Modifier
                     .size(84.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFE8F5E9)),
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = Color(0xFF2E7D32),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(48.dp)
                 )
             }
@@ -90,13 +99,13 @@ fun SessionCompleteSummaryScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "Focus Session Complete!",
+                text = summaryTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "All distraction applications have been unblocked. Great work staying focused!",
+                text = "Your session has ended. Review your focus time below.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -130,7 +139,7 @@ fun SessionCompleteSummaryScreen(
                     val goal = uiState.dailyGoalProgress
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Today's Focus Goal: ${goal.completedMinutes} / ${goal.targetMinutes} min",
+                            text = "Today's goal: ${goal.completedMinutes} / ${goal.targetMinutes} min",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
@@ -156,7 +165,7 @@ fun SessionCompleteSummaryScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Session Notes & Tags",
+                            text = "Reflect on this session",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -173,7 +182,7 @@ fun SessionCompleteSummaryScreen(
                                 noteText = it
                                 noteSavedFeedback = false
                             },
-                            label = { Text("Add a summary or reflection note") },
+                            label = { Text("Add a note (optional)") },
                             modifier = Modifier.fillMaxWidth(),
                             maxLines = 3
                         )
@@ -186,7 +195,7 @@ fun SessionCompleteSummaryScreen(
                                 Text(
                                     text = "Saved to history",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF2E7D32)
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             } else {
                                 Spacer(modifier = Modifier.width(1.dp))
@@ -197,7 +206,7 @@ fun SessionCompleteSummaryScreen(
                                     noteSavedFeedback = true
                                 }
                             ) {
-                                Text("Save Note & Tags")
+                                Text("Save note and tags")
                             }
                         }
                     }
@@ -211,12 +220,12 @@ fun SessionCompleteSummaryScreen(
             onClick = onStartAnother,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .heightIn(min = 52.dp)
                 .testTag("block_another_button"),
             shape = RoundedCornerShape(12.dp)
         ) {
             Text(
-                text = "Plan Another Focus Session",
+                text = "Start another session",
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
             )
@@ -226,10 +235,10 @@ fun SessionCompleteSummaryScreen(
             onClick = onViewHistory,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .heightIn(min = 48.dp),
             shape = RoundedCornerShape(12.dp)
         ) {
-            Text("View Session History")
+            Text("View history")
         }
     }
 }
@@ -284,24 +293,44 @@ fun TagSelectorRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryAndGoalsScreen(
     uiState: BlockUiState,
     onSaveDailyGoalMinutes: (Int) -> Unit,
     onUpdateNotesAndTags: (String, String, Set<String>) -> Unit,
     onClearHistory: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomContentPadding: Dp = 0.dp
 ) {
     var showGoalDialog by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<SessionHistoryEntry?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 16.dp + bottomContentPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Your focus history",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "A little progress adds up. See how you spent your focus time.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         item {
             DailyGoalCard(
                 progress = uiState.dailyGoalProgress,
@@ -357,7 +386,7 @@ fun HistoryAndGoalsScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Complete, stop, or cancel a countdown or stopwatch session to track your focus, pause, and break minutes here.",
+                            text = "Start a focus session to see your focus, pause, and break time here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -377,13 +406,14 @@ fun HistoryAndGoalsScreen(
 
     if (showGoalDialog) {
         var goalInput by remember { mutableStateOf(uiState.dailyGoalProgress.targetMinutes.toString()) }
+        val validGoal = goalInput.toIntOrNull()?.takeIf { it in 5..720 }
         val presets = listOf(30, 60, 90, 120, 180)
         AlertDialog(
             onDismissRequest = { showGoalDialog = false },
             title = { Text("Set Daily Focus Goal") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         presets.forEach { preset ->
                             FilterChip(
                                 selected = goalInput == preset.toString(),
@@ -396,15 +426,19 @@ fun HistoryAndGoalsScreen(
                         value = goalInput,
                         onValueChange = { raw -> goalInput = raw.filter { it.isDigit() } },
                         label = { Text("Daily target (minutes, 5–720)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = goalInput.isNotEmpty() && validGoal == null,
+                        supportingText = {
+                            if (goalInput.isNotEmpty() && validGoal == null) Text("Enter a value from 5 to 720 minutes")
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val mins = goalInput.toIntOrNull()?.coerceIn(5, 720) ?: 60
-                    onSaveDailyGoalMinutes(mins)
+                Button(enabled = validGoal != null, onClick = {
+                    validGoal?.let(onSaveDailyGoalMinutes)
                     showGoalDialog = false
                 }) {
                     Text("Save Goal")
@@ -489,9 +523,9 @@ private fun DailyGoalCard(
             .fillMaxWidth()
             .testTag("daily_goal_card"),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f))
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -500,33 +534,40 @@ private fun DailyGoalCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Daily Focus Goal",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${progress.completedMinutes} / ${progress.targetMinutes} min focused today",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                OutlinedButton(onClick = onEditGoal) {
-                    Text("Edit Goal")
-                }
+                TextButton(onClick = onEditGoal) { Text("Edit Goal") }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "${progress.completedMinutes} / ${progress.targetMinutes} min",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "focused today",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(16.dp))
             LinearProgressIndicator(
                 progress = { progress.progressFraction },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(5.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outlineVariant
             )
             if (progress.isGoalMet) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Daily goal achieved today!",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF2E7D32),
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -541,18 +582,19 @@ private fun HistoryEntryCard(
     onEditNoteAndTags: () -> Unit
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
+    val extendedColors = LocalZuneshaColors.current
     val (outcomeLabel, badgeBg, badgeFg) = when (entry.outcome) {
-        SessionOutcome.COMPLETED -> Triple("Completed", Color(0xFFE8F5E9), Color(0xFF1B5E20))
-        SessionOutcome.CANCELLED -> Triple("Ended Early", Color(0xFFFFF3E0), Color(0xFFE65100))
-        SessionOutcome.INTERRUPTED -> Triple("Interrupted", Color(0xFFFFEBEE), Color(0xFFC62828))
+        SessionOutcome.COMPLETED -> Triple("Completed", extendedColors.successContainer, extendedColors.onSuccessContainer)
+        SessionOutcome.CANCELLED -> Triple("Ended Early", extendedColors.warningContainer, extendedColors.onWarningContainer)
+        SessionOutcome.INTERRUPTED -> Triple("Interrupted", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
     }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        border = CardDefaults.outlinedCardBorder()
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -595,7 +637,11 @@ private fun HistoryEntryCard(
             if (entry.tags.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     entry.tags.forEach { tag ->
-                        AssistChip(onClick = {}, label = { Text(tag, style = MaterialTheme.typography.labelSmall) })
+                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(tag, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                        }
                     }
                 }
             }
@@ -614,12 +660,13 @@ private fun HistoryEntryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${entry.blockedPackages.size} blocked app(s) • Cycles ${entry.completedCycles}/${entry.totalCycles}",
+                    text = "${entry.blockedPackages.size} ${if (entry.blockedPackages.size == 1) "app" else "apps"} · ${entry.completedCycles}/${entry.totalCycles} rounds",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onEditNoteAndTags) {
-                    Text("Edit Note/Tags")
+                    Text("Edit note & tags")
                 }
             }
         }

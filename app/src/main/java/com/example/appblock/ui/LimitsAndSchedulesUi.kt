@@ -1,5 +1,7 @@
 package com.example.appblock.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,11 +15,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import com.example.appblock.model.AppDailyLimit
 import com.example.appblock.model.FocusSchedule
 import com.example.appblock.model.InstalledApp
@@ -75,14 +82,22 @@ fun ScreenTimeAndLimitsScreen(
     onSaveLimit: (pkg: String, limitMin: Int, reminderPct: Int, emergencyMin: Int, emergencyUses: Int) -> Unit,
     onRemoveLimit: (pkg: String) -> Unit,
     onUseEmergencyAccess: (pkg: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomContentPadding: Dp = 0.dp
 ) {
     val dashboard = uiState.screenTimeDashboard
     var editingLimitForApp by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingExistingLimit by remember { mutableStateOf<AppDailyLimit?>(null) }
+    var appSearch by remember { mutableStateOf("") }
 
     val eligibleApps = remember(uiState.installedApps) {
         uiState.installedApps.filter { it.isEligible }
+    }
+    val duplicateAppNames = remember(eligibleApps) {
+        eligibleApps.groupingBy { it.appName }.eachCount().filterValues { it > 1 }.keys
+    }
+    val visibleApps = remember(eligibleApps, appSearch) {
+        eligibleApps.filter { it.appName.contains(appSearch.trim(), ignoreCase = true) }
     }
     val limitsByPkg = remember(uiState.appDailyLimits) {
         uiState.appDailyLimits.associateBy { it.packageName }
@@ -92,11 +107,25 @@ fun ScreenTimeAndLimitsScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 16.dp + bottomContentPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Make time for what matters", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "See your screen time and set limits that work for you.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         // Explicit Usage Access Explanation & Status Card
         item {
             Card(
@@ -105,9 +134,8 @@ fun ScreenTimeAndLimitsScreen(
                     .testTag("usage_access_card"),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (dashboard.hasUsageAccess) Color(0xFFF1F8E9) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                ),
-                border = CardDefaults.outlinedCardBorder()
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -116,19 +144,20 @@ fun ScreenTimeAndLimitsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Screen Time & Usage Access",
+                            text = "See your screen time",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = if (dashboard.hasUsageAccess) "Enabled" else "Required",
+                            text = if (dashboard.hasUsageAccess) "Enabled" else "Not enabled",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (dashboard.hasUsageAccess) Color(0xFF1B5E20) else MaterialTheme.colorScheme.error
+                            color = if (dashboard.hasUsageAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                         )
                     }
                     Text(
-                        text = "What data is accessed: Zunesha reads app foreground/background timestamps via Android UsageStatsManager strictly on your device to calculate today's screen time and enforce per-app daily limits. No usage data is uploaded.",
+                        text = "Zunesha reads when apps enter and leave the foreground to show screen time and enforce daily limits. Usage data stays on this device and is not uploaded.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -136,7 +165,7 @@ fun ScreenTimeAndLimitsScreen(
                         onClick = onRequestUsageAccess,
                         modifier = Modifier.testTag("grant_usage_access_button")
                     ) {
-                        Text(if (dashboard.hasUsageAccess) "Manage Usage Access" else "Enable Usage Access")
+                        Text(if (dashboard.hasUsageAccess) "Manage access" else "Enable usage access")
                     }
                 }
             }
@@ -148,23 +177,23 @@ fun ScreenTimeAndLimitsScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f))
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(20.dp)) {
                         Text(
-                            text = "Today's Total Screen Time (${dashboard.dateKey})",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = "Today's screen time",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = formatDurationShort(dashboard.totalScreenTimeMillis),
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Approximate usage calculated from Android UsageStatsManager in your current timezone. Multi-window sessions, power restrictions, or OS stats truncation may cause minor differences vs. system Digital Wellbeing.",
+                            text = "Screen time is approximate and may differ from your device's Digital Wellbeing totals, especially with multiple windows or background restrictions.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -176,7 +205,7 @@ fun ScreenTimeAndLimitsScreen(
         // Configured Per-App Daily Limits
         item {
             Text(
-                text = "Daily App Limits (${uiState.appDailyLimits.size})",
+                text = "Your app limits (${uiState.appDailyLimits.size})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -185,7 +214,7 @@ fun ScreenTimeAndLimitsScreen(
         if (uiState.appDailyLimits.isEmpty()) {
             item {
                 Text(
-                    text = "No daily app limits configured yet. Tap Set Limit next to any app below.",
+                    text = "No limits yet. Choose an app below to set a daily limit.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -199,10 +228,10 @@ fun ScreenTimeAndLimitsScreen(
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    border = CardDefaults.outlinedCardBorder()
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -274,7 +303,7 @@ fun ScreenTimeAndLimitsScreen(
         // Per-App Usage Breakdown + Eligible Apps to Limit
         item {
             Text(
-                text = "App Screen Time Today",
+                text = "Time spent today",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -334,12 +363,33 @@ fun ScreenTimeAndLimitsScreen(
         if (eligibleApps.isNotEmpty()) {
             item {
                 Text(
-                    text = "Quick Limit Setup (Eligible Apps)",
+                    text = "Choose an app to limit",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
             }
-            items(eligibleApps, key = { "quick_limit_${it.packageName}" }) { app ->
+            item {
+                OutlinedTextField(
+                    value = appSearch,
+                    onValueChange = { appSearch = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Search apps") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (appSearch.isNotEmpty()) IconButton(onClick = { appSearch = "" }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                        }
+                    }
+                )
+            }
+            if (visibleApps.isEmpty()) {
+                item {
+                    Text("No apps found. Try another search.", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(visibleApps, key = { "quick_limit_${it.packageName}" }) { app ->
                 val existing = limitsByPkg[app.packageName]
                 Row(
                     modifier = Modifier
@@ -348,15 +398,18 @@ fun ScreenTimeAndLimitsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val icon = remember(app.icon) { app.icon?.toBitmap(96, 96)?.asImageBitmap() }
+                    if (icon != null) {
+                        Image(bitmap = icon, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
+                    } else {
+                        Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(app.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = app.packageName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (app.appName in duplicateAppNames) {
+                            Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     TextButton(onClick = {
                         editingExistingLimit = existing
@@ -413,6 +466,7 @@ private fun AppLimitEditorDialog(
                     onValueChange = { s -> limitInput = s.filter { it.isDigit() } },
                     label = { Text("Daily limit (minutes)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Reminder threshold: $reminderPct%", style = MaterialTheme.typography.bodySmall)
@@ -430,6 +484,7 @@ private fun AppLimitEditorDialog(
                     onValueChange = { s -> emergencyMin = s.filter { it.isDigit() } },
                     label = { Text("Emergency pass length (min)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -437,6 +492,7 @@ private fun AppLimitEditorDialog(
                     onValueChange = { s -> emergencyUses = s.filter { it.isDigit() } },
                     label = { Text("Emergency passes per day (0 = none)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
@@ -487,32 +543,47 @@ fun FocusSchedulesScreen(
     onDeleteSchedule: (String) -> Unit,
     onStartPendingSchedule: (String) -> Unit,
     onSkipPendingSchedule: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomContentPadding: Dp = 0.dp
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingSchedule by remember { mutableStateOf<FocusSchedule?>(null) }
     val eligibleApps = remember(uiState.installedApps) { uiState.installedApps.filter { it.isEligible } }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 16.dp + bottomContentPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Make room for focus", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Set a routine and get a reminder when it is time to begin.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "How Local Schedules Work",
+                        text = "Plan your focus time",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Android restricts background apps from launching screens automatically. When a schedule triggers, Zunesha posts a Start / Skip notification (and an in-app prompt) without overriding active Strict Mode sessions.",
+                        text = "When it's time to focus, Zunesha sends a notification so you can start or skip the session. An active Strict Mode session won't be interrupted.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -537,9 +608,10 @@ fun FocusSchedulesScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Focus Schedules (${uiState.focusSchedules.size})",
+                    text = "Your schedules (${uiState.focusSchedules.size})",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
                 Button(
                     onClick = {
@@ -550,7 +622,7 @@ fun FocusSchedulesScreen(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("New Schedule")
+                    Text("New schedule", maxLines = 1)
                 }
             }
         }
@@ -563,7 +635,7 @@ fun FocusSchedulesScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
                 ) {
                     Text(
-                        text = "No focus schedules yet. Create a schedule to get prompted at set days and times.",
+                        text = "No schedules yet. Choose days and a time to get a focus reminder.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(16.dp)
                     )
@@ -617,29 +689,33 @@ private fun ScheduleCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        border = CardDefaults.outlinedCardBorder()
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(schedule.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(schedule.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         text = "$timeText • $daysSummary",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "${schedule.durationMinutes}m focus${if (schedule.breakMinutes > 0) " + ${schedule.breakMinutes}m break" else ""} • ${schedule.cycles} round(s) • ${schedule.packages.size} app(s)${if (schedule.strictMode) " • Strict" else ""}",
+                        text = "${schedule.durationMinutes} min focus${if (schedule.breakMinutes > 0) " · ${schedule.breakMinutes} min break" else ""} · ${schedule.cycles} ${if (schedule.cycles == 1) "round" else "rounds"} · ${schedule.packages.size} ${if (schedule.packages.size == 1) "app" else "apps"}${if (schedule.strictMode) " · Strict" else ""}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(checked = schedule.enabled, onCheckedChange = onToggle)
+                Switch(
+                    checked = schedule.enabled,
+                    onCheckedChange = onToggle,
+                    modifier = Modifier.semantics { contentDescription = "Enable ${schedule.name}" }
+                )
             }
 
             if (isPending) {
@@ -689,8 +765,15 @@ private fun ScheduleEditorDialog(
     var cyclesInput by remember { mutableStateOf((existing?.cycles ?: 1).toString()) }
     var strict by remember { mutableStateOf(existing?.strictMode ?: false) }
     var packages by remember { mutableStateOf(existing?.packages ?: defaultSelectedPackages) }
+    var appSearch by remember { mutableStateOf("") }
+    val visibleApps = remember(eligibleApps, appSearch) {
+        eligibleApps.filter { it.appName.contains(appSearch.trim(), ignoreCase = true) }
+    }
+    val duplicateNames = remember(eligibleApps) {
+        eligibleApps.groupingBy { it.appName }.eachCount().filterValues { it > 1 }.keys
+    }
 
-    val dayLabels = listOf(1 to "M", 2 to "T", 3 to "W", 4 to "T", 5 to "F", 6 to "S", 7 to "S")
+    val dayLabels = listOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat", 7 to "Sun")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -725,6 +808,7 @@ private fun ScheduleEditorDialog(
                         onValueChange = { s -> hourInput = s.filter { it.isDigit() } },
                         label = { Text("Hour (0-23)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -732,6 +816,7 @@ private fun ScheduleEditorDialog(
                         onValueChange = { s -> minuteInput = s.filter { it.isDigit() } },
                         label = { Text("Min (0-59)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -741,6 +826,7 @@ private fun ScheduleEditorDialog(
                         onValueChange = { s -> durationInput = s.filter { it.isDigit() } },
                         label = { Text("Focus (m)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -748,6 +834,7 @@ private fun ScheduleEditorDialog(
                         onValueChange = { s -> breakInput = s.filter { it.isDigit() } },
                         label = { Text("Break (m)") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
@@ -755,6 +842,7 @@ private fun ScheduleEditorDialog(
                         onValueChange = { s -> cyclesInput = s.filter { it.isDigit() } },
                         label = { Text("Cycles") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -764,18 +852,41 @@ private fun ScheduleEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Strict Mode")
-                    Switch(checked = strict, onCheckedChange = { strict = it })
+                    Switch(
+                        checked = strict,
+                        onCheckedChange = { strict = it },
+                        modifier = Modifier.semantics { contentDescription = "Strict Mode" }
+                    )
                 }
                 Text("Apps to block (${packages.size} selected)", style = MaterialTheme.typography.labelMedium)
-                eligibleApps.take(15).forEach { app ->
+                OutlinedTextField(
+                    value = appSearch,
+                    onValueChange = { appSearch = it },
+                    label = { Text("Search apps") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (visibleApps.isEmpty()) {
+                    Text("No apps found. Try another search.", style = MaterialTheme.typography.bodySmall)
+                }
+                visibleApps.forEach { app ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(app.appName, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(app.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (app.appName in duplicateNames) {
+                                Text(app.packageName, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                         Checkbox(
                             checked = packages.contains(app.packageName),
+                            modifier = Modifier.semantics { contentDescription = "Block ${app.appName}" },
                             onCheckedChange = { checked ->
                                 packages = if (checked) packages + app.packageName else packages - app.packageName
                             }
