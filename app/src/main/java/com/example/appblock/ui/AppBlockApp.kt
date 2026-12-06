@@ -4,9 +4,11 @@ import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,10 +29,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -41,6 +46,9 @@ import com.example.appblock.model.InstalledApp
 import com.example.appblock.model.SessionMode
 import com.example.appblock.model.SessionPhase
 import com.example.appblock.service.AccessibilityServiceHelper
+import com.example.ui.theme.LocalZuneshaColors
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,23 +82,34 @@ fun AppBlockApp(
             AppScreen.SCREEN_TIME,
             AppScreen.SCHEDULES
         )
+    val navBackdrop = rememberLayerBackdrop { drawContent() }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Shield,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Shield,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = when (uiState.currentScreen) {
                                 AppScreen.SETUP -> "Zunesha Setup"
+                                AppScreen.SESSION_SETUP -> "Session Setup"
                                 AppScreen.HISTORY -> "History & Goals"
                                 AppScreen.SCREEN_TIME -> "Screen Time & Limits"
                                 AppScreen.SCHEDULES -> "Focus Schedules"
@@ -108,242 +127,242 @@ fun AppBlockApp(
                         onClick = { viewModel.refreshState() },
                         modifier = Modifier.testTag("refresh_status_button")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh State")
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh status")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
                 )
             )
         },
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = uiState.currentScreen == AppScreen.SELECT_APPS || uiState.currentScreen == AppScreen.SESSION_SETUP,
-                        onClick = { viewModel.navigateTo(AppScreen.SELECT_APPS) },
-                        icon = { Icon(Icons.Default.Shield, contentDescription = null) },
-                        label = { Text("Focus", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                    NavigationBarItem(
-                        selected = uiState.currentScreen == AppScreen.HISTORY,
-                        onClick = { viewModel.navigateTo(AppScreen.HISTORY) },
-                        icon = { Icon(Icons.Default.History, contentDescription = null) },
-                        label = { Text("History", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                    NavigationBarItem(
-                        selected = uiState.currentScreen == AppScreen.SCREEN_TIME,
-                        onClick = { viewModel.navigateTo(AppScreen.SCREEN_TIME) },
-                        icon = { Icon(Icons.Default.QueryStats, contentDescription = null) },
-                        label = { Text("Limits", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                    NavigationBarItem(
-                        selected = uiState.currentScreen == AppScreen.SCHEDULES,
-                        onClick = { viewModel.navigateTo(AppScreen.SCHEDULES) },
-                        icon = { Icon(Icons.Default.Alarm, contentDescription = null) },
-                        label = { Text("Schedules", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                }
+                ZuneshaGlassBottomBar(
+                    currentScreen = uiState.currentScreen,
+                    onNavigate = { viewModel.navigateTo(it) },
+                    backdrop = navBackdrop
+                )
             }
         }
     ) { innerPadding ->
-        Column(
+        val bottomNavClearance = innerPadding.calculateBottomPadding()
+        val context = LocalContext.current
+        FocusAmbientBackdropLayer(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .layerBackdrop(navBackdrop)
         ) {
-            val context = LocalContext.current
-            val prompt = uiState.pendingSchedulePrompt
-            if (prompt != null &&
-                uiState.currentScreen !in setOf(AppScreen.SETUP, AppScreen.ACTIVE_SESSION, AppScreen.SESSION_COMPLETE)
-            ) {
-                PendingSchedulePromptBanner(
-                    prompt = prompt,
-                    onStartNow = { viewModel.startPendingSchedule(prompt.scheduleId) },
-                    onSkip = { viewModel.skipPendingSchedule(prompt.scheduleId) }
-                )
-            }
-
-            Box(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .consumeWindowInsets(PaddingValues(bottom = bottomNavClearance))
+                    .imePadding()
             ) {
-                when (uiState.currentScreen) {
-                    AppScreen.SETUP -> CompleteSetupScreen(
-                        uiState = uiState,
-                        onCompleteSetup = { viewModel.completeInitialSetup() },
-                        onOpenAccessibility = {
-                            try {
-                                context.startActivity(viewModel.getAccessibilitySettingsIntent())
-                            } catch (e: Exception) {
-                                // Fallback
-                            }
-                        },
-                        onOpenOverlay = {
-                            try {
-                                context.startActivity(viewModel.getOverlayPermissionIntent())
-                            } catch (e: Exception) {
-                                // Fallback
-                            }
-                        },
-                        onConfigureBattery = {
-                            viewModel.onConfigureBatteryProtection()
-                            try {
-                                context.startActivity(viewModel.getBatteryOptimizationSettingsIntent())
-                            } catch (e: Exception) {
-                                // Fallback
-                            }
-                        }
-                    )
-                    AppScreen.SELECT_APPS -> SelectAppsScreen(
-                        uiState = uiState,
-                        onSearchChange = { viewModel.setSearchQuery(it) },
-                        onTogglePackage = { viewModel.togglePackageSelection(it) },
-                        onClearSelection = { viewModel.clearSelection() },
-                        onConfigureSession = { viewModel.navigateTo(AppScreen.SESSION_SETUP) }
-                    )
-                    AppScreen.SESSION_SETUP -> SessionSetupScreen(
-                        uiState = uiState,
-                        onDurationSelect = { viewModel.setDurationSeconds(it) },
-                        onToggleStrictMode = { viewModel.toggleStrictMode(it) },
-                        onStartSession = { viewModel.startFocusSession() },
-                        onBackToApps = { viewModel.navigateTo(AppScreen.SELECT_APPS) },
-                        onGrantOverlayPermission = {
-                            try {
-                                context.startActivity(viewModel.getOverlayPermissionIntent())
-                            } catch (e: Exception) {
-                                // ignore
-                            }
-                        },
-                        onDismissOverlayPrompt = { viewModel.dismissOverlayPermissionPrompt() },
-                        onModeSelect = { viewModel.setSessionMode(it) },
-                        onBreakSelect = { viewModel.setBreakSeconds(it) },
-                        onCyclesSelect = { viewModel.setCycles(it) },
-                        onSessionNameChange = { viewModel.setSessionNameDraft(it) },
-                        onNoteChange = { viewModel.setSessionNoteDraft(it) },
-                        onToggleTag = { viewModel.toggleSessionTagDraft(it) }
-                    )
-                    AppScreen.ACTIVE_SESSION -> ActiveSessionScreen(
-                        uiState = uiState,
-                        onCancelSession = { viewModel.cancelFocusSession() },
-                        onTogglePause = { viewModel.togglePauseSession() },
-                        onTakeBreak = { viewModel.takeBreakNow() },
-                        onSkipBreak = { viewModel.skipBreak() },
-                        onFinishStopwatch = { viewModel.finishStopwatchSession() },
-                        onRestoreOverlayPermission = {
-                            try {
-                                context.startActivity(viewModel.getOverlayPermissionIntent())
-                            } catch (e: Exception) {
-                                // ignore
-                            }
-                        }
-                    )
-                    AppScreen.SESSION_COMPLETE -> SessionCompleteSummaryScreen(
-                        uiState = uiState,
-                        onStartAnother = { viewModel.acknowledgeCompletion() },
-                        onUpdateNotesAndTags = { entryId, note, tags ->
-                            viewModel.updateCompletedSessionNotesAndTags(entryId, note, tags)
-                        },
-                        onViewHistory = {
-                            viewModel.acknowledgeCompletion()
-                            viewModel.navigateTo(AppScreen.HISTORY)
-                        }
-                    )
-                    AppScreen.HISTORY -> HistoryAndGoalsScreen(
-                        uiState = uiState,
-                        onSaveDailyGoalMinutes = { viewModel.saveDailyGoalMinutes(it) },
-                        onUpdateNotesAndTags = { id, note, tags ->
-                            viewModel.updateCompletedSessionNotesAndTags(id, note, tags)
-                        },
-                        onClearHistory = { viewModel.clearSessionHistory() }
-                    )
-                    AppScreen.SCREEN_TIME -> ScreenTimeAndLimitsScreen(
-                        uiState = uiState,
-                        onRequestUsageAccess = {
-                            try {
-                                context.startActivity(viewModel.getUsageAccessIntent())
-                            } catch (_: Exception) {
-                                try {
-                                    context.startActivity(viewModel.getUsageAccessFallbackIntent())
-                                } catch (_: Exception) {
-                                    // ignore
-                                }
-                            }
-                        },
-                        onSaveLimit = { pkg, min, remPct, emergMin, emergUses ->
-                            viewModel.saveAppDailyLimit(pkg, min, remPct, emergMin, emergUses)
-                        },
-                        onRemoveLimit = { viewModel.removeAppDailyLimit(it) },
-                        onUseEmergencyAccess = { viewModel.grantEmergencyAccess(it) }
-                    )
-                    AppScreen.SCHEDULES -> FocusSchedulesScreen(
-                        uiState = uiState,
-                        onRequestNotificationPermission = {
-                            if (onRequestNotificationPermission != null) {
-                                onRequestNotificationPermission()
-                            } else {
-                                try {
-                                    context.startActivity(viewModel.getNotificationSettingsIntent())
-                                } catch (_: Exception) {
-                                    // ignore
-                                }
-                            }
-                        },
-                        onOpenExactAlarmSettings = {
-                            viewModel.getExactAlarmSettingsIntent()?.let { intent ->
-                                try {
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    // ignore
-                                }
-                            }
-                        },
-                        onSaveSchedule = { id, name, days, hr, min, dur, brk, cyc, strict, pkgs ->
-                            viewModel.saveSchedule(id, name, days, hr, min, dur, brk, cyc, strict, pkgs)
-                        },
-                        onToggleSchedule = { id, enabled -> viewModel.toggleScheduleEnabled(id, enabled) },
-                        onDeleteSchedule = { viewModel.deleteSchedule(it) },
-                        onStartPendingSchedule = { viewModel.startPendingSchedule(it) },
-                        onSkipPendingSchedule = { viewModel.skipPendingSchedule(it) }
+                val prompt = uiState.pendingSchedulePrompt
+                if (prompt != null &&
+                    uiState.currentScreen !in setOf(AppScreen.SETUP, AppScreen.ACTIVE_SESSION, AppScreen.SESSION_COMPLETE)
+                ) {
+                    PendingSchedulePromptBanner(
+                        prompt = prompt,
+                        onStartNow = { viewModel.startPendingSchedule(prompt.scheduleId) },
+                        onSkip = { viewModel.skipPendingSchedule(prompt.scheduleId) }
                     )
                 }
 
-                // Error notification banner
-                uiState.errorMessage?.let { error ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                            .align(Alignment.BottomCenter),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    when (uiState.currentScreen) {
+                        AppScreen.SETUP -> CompleteSetupScreen(
+                            uiState = uiState,
+                            onCompleteSetup = { viewModel.completeInitialSetup() },
+                            onOpenAccessibility = {
+                                try {
+                                    context.startActivity(viewModel.getAccessibilitySettingsIntent())
+                                } catch (e: Exception) {
+                                    // Fallback
+                                }
+                            },
+                            onOpenOverlay = {
+                                try {
+                                    context.startActivity(viewModel.getOverlayPermissionIntent())
+                                } catch (e: Exception) {
+                                    // Fallback
+                                }
+                            },
+                            onConfigureBattery = {
+                                viewModel.onConfigureBatteryProtection()
+                                try {
+                                    context.startActivity(viewModel.getBatteryOptimizationSettingsIntent())
+                                } catch (e: Exception) {
+                                    // Fallback
+                                }
+                            },
+                            modifier = Modifier.padding(bottom = bottomNavClearance)
+                        )
+                        AppScreen.SELECT_APPS -> SelectAppsScreen(
+                            uiState = uiState,
+                            onSearchChange = { viewModel.setSearchQuery(it) },
+                            onTogglePackage = { viewModel.togglePackageSelection(it) },
+                            onClearSelection = { viewModel.clearSelection() },
+                            onConfigureSession = { viewModel.navigateTo(AppScreen.SESSION_SETUP) },
+                            onDurationSelect = { viewModel.setDurationSeconds(it) },
+                            onModeSelect = { viewModel.setSessionMode(it) },
+                            onToggleStrictMode = { viewModel.toggleStrictMode(it) },
+                            onStartSession = { viewModel.startFocusSession() },
+                            bottomContentPadding = bottomNavClearance
+                        )
+                        AppScreen.SESSION_SETUP -> SessionSetupScreen(
+                            uiState = uiState,
+                            onDurationSelect = { viewModel.setDurationSeconds(it) },
+                            onToggleStrictMode = { viewModel.toggleStrictMode(it) },
+                            onStartSession = { viewModel.startFocusSession() },
+                            onBackToApps = { viewModel.navigateTo(AppScreen.SELECT_APPS) },
+                            onGrantOverlayPermission = {
+                                try {
+                                    context.startActivity(viewModel.getOverlayPermissionIntent())
+                                } catch (e: Exception) {
+                                    // ignore
+                                }
+                            },
+                            onDismissOverlayPrompt = { viewModel.dismissOverlayPermissionPrompt() },
+                            onModeSelect = { viewModel.setSessionMode(it) },
+                            onBreakSelect = { viewModel.setBreakSeconds(it) },
+                            onCyclesSelect = { viewModel.setCycles(it) },
+                            onSessionNameChange = { viewModel.setSessionNameDraft(it) },
+                            onNoteChange = { viewModel.setSessionNoteDraft(it) },
+                            onToggleTag = { viewModel.toggleSessionTagDraft(it) },
+                            bottomContentPadding = bottomNavClearance
+                        )
+                        AppScreen.ACTIVE_SESSION -> ActiveSessionScreen(
+                            uiState = uiState,
+                            onCancelSession = { viewModel.cancelFocusSession() },
+                            onTogglePause = { viewModel.togglePauseSession() },
+                            onTakeBreak = { viewModel.takeBreakNow() },
+                            onSkipBreak = { viewModel.skipBreak() },
+                            onFinishStopwatch = { viewModel.finishStopwatchSession() },
+                            onRestoreOverlayPermission = {
+                                try {
+                                    context.startActivity(viewModel.getOverlayPermissionIntent())
+                                } catch (e: Exception) {
+                                    // ignore
+                                }
+                            },
+                            modifier = Modifier.padding(bottom = bottomNavClearance)
+                        )
+                        AppScreen.SESSION_COMPLETE -> SessionCompleteSummaryScreen(
+                            uiState = uiState,
+                            onStartAnother = { viewModel.acknowledgeCompletion() },
+                            onUpdateNotesAndTags = { entryId, note, tags ->
+                                viewModel.updateCompletedSessionNotesAndTags(entryId, note, tags)
+                            },
+                            onViewHistory = {
+                                viewModel.acknowledgeCompletion()
+                                viewModel.navigateTo(AppScreen.HISTORY)
+                            },
+                            modifier = Modifier.padding(bottom = bottomNavClearance)
+                        )
+                        AppScreen.HISTORY -> HistoryAndGoalsScreen(
+                            uiState = uiState,
+                            onSaveDailyGoalMinutes = { viewModel.saveDailyGoalMinutes(it) },
+                            onUpdateNotesAndTags = { id, note, tags ->
+                                viewModel.updateCompletedSessionNotesAndTags(id, note, tags)
+                            },
+                            onClearHistory = { viewModel.clearSessionHistory() },
+                            bottomContentPadding = bottomNavClearance
+                        )
+                        AppScreen.SCREEN_TIME -> ScreenTimeAndLimitsScreen(
+                            uiState = uiState,
+                            onRequestUsageAccess = {
+                                try {
+                                    context.startActivity(viewModel.getUsageAccessIntent())
+                                } catch (_: Exception) {
+                                    try {
+                                        context.startActivity(viewModel.getUsageAccessFallbackIntent())
+                                    } catch (_: Exception) {
+                                        // ignore
+                                    }
+                                }
+                            },
+                            onSaveLimit = { pkg, min, remPct, emergMin, emergUses ->
+                                viewModel.saveAppDailyLimit(pkg, min, remPct, emergMin, emergUses)
+                            },
+                            onRemoveLimit = { viewModel.removeAppDailyLimit(it) },
+                            onUseEmergencyAccess = { viewModel.grantEmergencyAccess(it) },
+                            bottomContentPadding = bottomNavClearance
+                        )
+                        AppScreen.SCHEDULES -> FocusSchedulesScreen(
+                            uiState = uiState,
+                            onRequestNotificationPermission = {
+                                if (onRequestNotificationPermission != null) {
+                                    onRequestNotificationPermission()
+                                } else {
+                                    try {
+                                        context.startActivity(viewModel.getNotificationSettingsIntent())
+                                    } catch (_: Exception) {
+                                        // ignore
+                                    }
+                                }
+                            },
+                            onOpenExactAlarmSettings = {
+                                viewModel.getExactAlarmSettingsIntent()?.let { intent ->
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        // ignore
+                                    }
+                                }
+                            },
+                            onSaveSchedule = { id, name, days, hr, min, dur, brk, cyc, strict, pkgs ->
+                                viewModel.saveSchedule(id, name, days, hr, min, dur, brk, cyc, strict, pkgs)
+                            },
+                            onToggleSchedule = { id, enabled -> viewModel.toggleScheduleEnabled(id, enabled) },
+                            onDeleteSchedule = { viewModel.deleteSchedule(it) },
+                            onStartPendingSchedule = { viewModel.startPendingSchedule(it) },
+                            onSkipPendingSchedule = { viewModel.skipPendingSchedule(it) },
+                            bottomContentPadding = bottomNavClearance
+                        )
+                    }
+
+                    // Error notification banner
+                    uiState.errorMessage?.let { error ->
+                        Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(start = 16.dp, end = 16.dp, bottom = bottomNavClearance + 12.dp)
+                                .align(Alignment.BottomCenter),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer
+                            ),
+                            shape = RoundedCornerShape(16.dp)
                         ) {
-                            Icon(
-                                Icons.Default.Warning,
-                                contentDescription = "Error",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = error,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            TextButton(
-                                onClick = { viewModel.dismissError() }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Dismiss", color = MaterialTheme.colorScheme.error)
+                                Icon(
+                                    Icons.Default.Warning,
+                                    contentDescription = "Error",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = error,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                TextButton(
+                                    onClick = { viewModel.dismissError() }
+                                ) {
+                                    Text("Dismiss", color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
@@ -379,14 +398,14 @@ fun CompleteSetupScreen(
                     .padding(vertical = 8.dp)
             ) {
                 Text(
-                    text = "Complete Zunesha Setup",
+                    text = "Set up your focus space",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Complete these protection steps to make Zunesha work reliably.",
+                    text = "Turn on the two required permissions to block your chosen apps during focus sessions.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -439,6 +458,7 @@ fun CompleteSetupScreen(
 
         // 3. Setup Progress Card
         item {
+            val ext = LocalZuneshaColors.current
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -458,16 +478,17 @@ fun CompleteSetupScreen(
                     ) {
                         Text(
                             text = "${uiState.requiredProtectionsCompleted} of ${uiState.totalRequiredProtections} required protections enabled",
+                            modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (uiState.isSetupReady) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary
+                            color = if (uiState.isSetupReady) ext.successAccent else MaterialTheme.colorScheme.primary
                         )
                         if (uiState.isSetupReady) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(modifier = Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
-                                    tint = Color(0xFF2E7D32),
+                                    tint = ext.successAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -475,7 +496,7 @@ fun CompleteSetupScreen(
                                     text = "Ready",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF2E7D32)
+                                    color = ext.successAccent
                                 )
                             }
                         }
@@ -487,7 +508,7 @@ fun CompleteSetupScreen(
                             .fillMaxWidth()
                             .height(8.dp)
                             .clip(RoundedCornerShape(4.dp)),
-                        color = if (uiState.isSetupReady) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary,
+                        color = if (uiState.isSetupReady) ext.successAccent else MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 }
@@ -496,11 +517,16 @@ fun CompleteSetupScreen(
 
         // 4. Protection Card 1: Accessibility Service (Required)
         item {
+            val ext = LocalZuneshaColors.current
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (uiState.isAccessibilityEnabled) Color(0xFFF1F8E9) else MaterialTheme.colorScheme.surface
+                    containerColor = if (uiState.isAccessibilityEnabled) {
+                        if (ext.isDark) ext.successContainer else Color(0xFFF1F8E9)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
                 ),
                 border = CardDefaults.outlinedCardBorder()
             ) {
@@ -514,11 +540,11 @@ fun CompleteSetupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
                                 imageVector = Icons.Default.AccessibilityNew,
                                 contentDescription = null,
-                                tint = if (uiState.isAccessibilityEnabled) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary,
+                                tint = if (uiState.isAccessibilityEnabled) ext.successAccent else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -528,6 +554,7 @@ fun CompleteSetupScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.primaryContainer
@@ -537,6 +564,8 @@ fun CompleteSetupScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -544,9 +573,9 @@ fun CompleteSetupScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Identify active apps and windows in real time to enforce focus blocks accurately.",
+                        text = "Zunesha checks which app windows are open so it can block the apps you choose during a focus session.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (uiState.isAccessibilityEnabled && ext.isDark) ext.onSuccessContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -560,15 +589,15 @@ fun CompleteSetupScreen(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Enabled",
-                                    tint = Color(0xFF2E7D32),
+                                    tint = ext.successAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "✓ Accessibility enabled",
+                                    text = "Accessibility enabled",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1B5E20)
+                                    color = if (ext.isDark) ext.onSuccessContainer else Color(0xFF1B5E20)
                                 )
                             }
                         } else {
@@ -576,7 +605,7 @@ fun CompleteSetupScreen(
                                 text = "Not enabled",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFC62828)
+                                color = MaterialTheme.colorScheme.error
                             )
                             Button(
                                 onClick = onOpenAccessibility,
@@ -593,11 +622,16 @@ fun CompleteSetupScreen(
 
         // 5. Protection Card 2: Display Over Other Apps (Required)
         item {
+            val ext = LocalZuneshaColors.current
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (uiState.isOverlayPermissionGranted) Color(0xFFF1F8E9) else MaterialTheme.colorScheme.surface
+                    containerColor = if (uiState.isOverlayPermissionGranted) {
+                        if (ext.isDark) ext.successContainer else Color(0xFFF1F8E9)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
                 ),
                 border = CardDefaults.outlinedCardBorder()
             ) {
@@ -611,11 +645,11 @@ fun CompleteSetupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
                                 imageVector = Icons.Default.Layers,
                                 contentDescription = null,
-                                tint = if (uiState.isOverlayPermissionGranted) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary,
+                                tint = if (uiState.isOverlayPermissionGranted) ext.successAccent else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -625,6 +659,7 @@ fun CompleteSetupScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.primaryContainer
@@ -634,6 +669,8 @@ fun CompleteSetupScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -643,7 +680,7 @@ fun CompleteSetupScreen(
                     Text(
                         text = "Zunesha uses this permission to place a blocking layer over selected apps, including split-screen and floating-window modes.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (uiState.isOverlayPermissionGranted && ext.isDark) ext.onSuccessContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -657,15 +694,15 @@ fun CompleteSetupScreen(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Enabled",
-                                    tint = Color(0xFF2E7D32),
+                                    tint = ext.successAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "✓ Display over other apps enabled",
+                                    text = "Display over other apps enabled",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1B5E20)
+                                    color = if (ext.isDark) ext.onSuccessContainer else Color(0xFF1B5E20)
                                 )
                             }
                         } else {
@@ -673,7 +710,7 @@ fun CompleteSetupScreen(
                                 text = "Not enabled",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFC62828)
+                                color = MaterialTheme.colorScheme.error
                             )
                             Button(
                                 onClick = onOpenOverlay,
@@ -690,11 +727,16 @@ fun CompleteSetupScreen(
 
         // 6. Protection Card 3: Background Protection (Recommended, separate from required readiness)
         item {
+            val ext = LocalZuneshaColors.current
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (uiState.isBatteryOptimizationIgnored) Color(0xFFF1F8E9) else MaterialTheme.colorScheme.surface
+                    containerColor = if (uiState.isBatteryOptimizationIgnored) {
+                        if (ext.isDark) ext.successContainer else Color(0xFFF1F8E9)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
                 ),
                 border = CardDefaults.outlinedCardBorder()
             ) {
@@ -708,11 +750,11 @@ fun CompleteSetupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = null,
-                                tint = if (uiState.isBatteryOptimizationIgnored) Color(0xFF2E7D32) else MaterialTheme.colorScheme.tertiary,
+                                tint = if (uiState.isBatteryOptimizationIgnored) ext.successAccent else MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -722,6 +764,7 @@ fun CompleteSetupScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.tertiaryContainer
@@ -731,6 +774,8 @@ fun CompleteSetupScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -758,7 +803,7 @@ fun CompleteSetupScreen(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Unrestricted",
-                                        tint = Color(0xFF2E7D32),
+                                        tint = ext.successAccent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -766,7 +811,7 @@ fun CompleteSetupScreen(
                                         text = "✓ Battery exemption active",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF1B5E20)
+                                        color = if (ext.isDark) ext.onSuccessContainer else Color(0xFF1B5E20)
                                     )
                                 }
                                 OutlinedButton(
@@ -819,12 +864,17 @@ fun CompleteSetupScreen(
 
         // 7. Protection Card 4: Uninstall Guard (Automatic during Strict Mode)
         item {
+            val ext = LocalZuneshaColors.current
             val isGuardReady = uiState.isAccessibilityEnabled && uiState.isOverlayPermissionGranted
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isGuardReady) Color(0xFFF1F8E9) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    containerColor = if (isGuardReady) {
+                        if (ext.isDark) ext.successContainer else Color(0xFFF1F8E9)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    }
                 ),
                 border = CardDefaults.outlinedCardBorder()
             ) {
@@ -838,11 +888,11 @@ fun CompleteSetupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
                                 imageVector = Icons.Default.Security,
                                 contentDescription = null,
-                                tint = if (isGuardReady) Color(0xFF2E7D32) else MaterialTheme.colorScheme.secondary,
+                                tint = if (isGuardReady) ext.successAccent else MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -852,6 +902,7 @@ fun CompleteSetupScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
@@ -861,6 +912,8 @@ fun CompleteSetupScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -870,7 +923,7 @@ fun CompleteSetupScreen(
                     Text(
                         text = "Uninstall Guard detects and covers uninstall dialogs targeting Zunesha during Strict Mode. Unlike device-owner policies, public Android APIs cannot completely disable the system uninstall feature, but Zunesha blocks the uninstallation screen to protect your focus.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isGuardReady && ext.isDark) ext.onSuccessContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -884,7 +937,7 @@ fun CompleteSetupScreen(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Ready",
-                                    tint = Color(0xFF2E7D32),
+                                    tint = ext.successAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -893,12 +946,12 @@ fun CompleteSetupScreen(
                                         text = "✓ Ready for Strict Mode",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF1B5E20)
+                                        color = if (ext.isDark) ext.onSuccessContainer else Color(0xFF1B5E20)
                                     )
                                     Text(
                                         text = "No Device Administrator required",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF2E7D32)
+                                        color = if (ext.isDark) ext.onSuccessContainer.copy(alpha = 0.9f) else Color(0xFF2E7D32)
                                     )
                                 }
                             }
@@ -956,6 +1009,7 @@ fun CompleteSetupScreen(
 
         // 9. Completion CTA Card
         item {
+            val ext = LocalZuneshaColors.current
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -970,7 +1024,7 @@ fun CompleteSetupScreen(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF2E7D32),
+                            tint = if (ext.isDark) ext.successAccent else Color(0xFF2E7D32),
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -978,14 +1032,14 @@ fun CompleteSetupScreen(
                             text = "✓ Zunesha is ready",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1B5E20)
+                            color = if (ext.isDark) ext.successAccent else Color(0xFF1B5E20)
                         )
                     }
                     Button(
                         onClick = onCompleteSetup,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                             .testTag("complete_setup_button"),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
@@ -1004,7 +1058,7 @@ fun CompleteSetupScreen(
                         enabled = false,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                             .testTag("complete_setup_button"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -1062,6 +1116,7 @@ fun AccessibilitySetupScreen(
 // ====================================================================
 // SCREEN 2: Multi-App Selection Screen
 // ====================================================================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SelectAppsScreen(
     uiState: BlockUiState,
@@ -1069,116 +1124,408 @@ fun SelectAppsScreen(
     onTogglePackage: (String) -> Unit,
     onClearSelection: () -> Unit,
     onConfigureSession: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDurationSelect: ((Long) -> Unit)? = null,
+    onModeSelect: ((SessionMode) -> Unit)? = null,
+    onToggleStrictMode: ((Boolean) -> Unit)? = null,
+    onStartSession: (() -> Unit)? = null,
+    bottomContentPadding: Dp = 0.dp
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp)
+    val ext = LocalZuneshaColors.current
+    val backgroundFallback = MaterialTheme.colorScheme.background
+    val dockBackdrop = rememberLayerBackdrop {
+        drawRect(backgroundFallback)
+        drawContent()
+    }
+    val durationPresets = remember {
+        listOf(
+            60L to "1m",
+            300L to "5m",
+            900L to "15m",
+            1500L to "25m",
+            3600L to "60m"
+        )
+    }
+    val selectedAppsByPkg = remember(uiState.installedApps, uiState.selectedPackages) {
+        uiState.installedApps.filter { uiState.selectedPackages.contains(it.packageName) }
+    }
+    val duplicateAppNames = remember(uiState.installedApps) {
+        uiState.installedApps.groupingBy { it.appName }.eachCount().filterValues { it > 1 }.keys
+    }
+    val showQuickControls = onModeSelect != null || onDurationSelect != null || onToggleStrictMode != null
+
+    val sessionSummaryTitle = remember(
+        uiState.selectedSessionMode,
+        uiState.selectedDurationSeconds
     ) {
-        // Search bar
-        OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = onSearchChange,
+        if (uiState.selectedSessionMode == SessionMode.STOPWATCH) {
+            "Stopwatch Focus"
+        } else {
+            val mins = (uiState.selectedDurationSeconds / 60L).coerceAtLeast(1L)
+            "$mins min Focus"
+        }
+    }
+    val sessionSummaryMeta = remember(
+        uiState.selectedSessionMode,
+        uiState.selectedBreakSeconds,
+        uiState.selectedCycles,
+        uiState.strictMode
+    ) {
+        buildString {
+            append(if (uiState.selectedSessionMode == SessionMode.STOPWATCH) "Count-up timer" else "Countdown")
+            if (uiState.selectedSessionMode == SessionMode.COUNTDOWN && uiState.selectedCycles > 1) {
+                append(" · ${uiState.selectedCycles} rounds")
+            }
+            if (uiState.selectedBreakSeconds > 0L) {
+                append(" · ${uiState.selectedBreakSeconds / 60L}m break")
+            }
+            append(
+                if (uiState.strictMode && uiState.selectedSessionMode == SessionMode.COUNTDOWN) {
+                    " · Strict"
+                } else {
+                    " · Standard"
+                }
+            )
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("app_search_field"),
-            placeholder = { Text("Search installed apps...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-            trailingIcon = {
-                if (uiState.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                .fillMaxSize()
+                .layerBackdrop(dockBackdrop)
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 10.dp,
+                    bottom = bottomContentPadding + 90.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // 1. Calm Focus Overview & Inline Session Setup Card
+                item(key = "focus_home_overview") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("focus_home_summary_card"),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = sessionSummaryTitle,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = sessionSummaryMeta,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val goal = uiState.dailyGoalProgress
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (goal.isGoalMet) ext.successContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                    modifier = Modifier.testTag("focus_home_goal_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (goal.isGoalMet) Icons.Default.CheckCircle else Icons.Default.TrackChanges,
+                                            contentDescription = null,
+                                            tint = if (goal.isGoalMet) ext.successAccent else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "Today ",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (goal.isGoalMet) ext.onSuccessContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = "${goal.completedMinutes}/${goal.targetMinutes}m",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (goal.isGoalMet) ext.onSuccessContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            }
+
+                            LinearProgressIndicator(
+                                progress = {
+                                    (uiState.dailyGoalProgress.completedMinutes.toFloat() /
+                                        uiState.dailyGoalProgress.targetMinutes.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                            )
+
+                            if (showQuickControls) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (onModeSelect != null) {
+                                            val isStopwatch = uiState.selectedSessionMode == SessionMode.STOPWATCH
+                                            FilterChip(
+                                                selected = !isStopwatch,
+                                                onClick = { onModeSelect(SessionMode.COUNTDOWN) },
+                                                label = { Text("Timer", maxLines = 1, softWrap = false) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Timer,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("home_mode_countdown_chip")
+                                            )
+                                            FilterChip(
+                                                selected = isStopwatch,
+                                                onClick = { onModeSelect(SessionMode.STOPWATCH) },
+                                                label = { Text("Stopwatch", maxLines = 1, softWrap = false) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Schedule,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("home_mode_stopwatch_chip")
+                                            )
+                                        }
+
+                                        if (onToggleStrictMode != null) {
+                                            FilterChip(
+                                                selected = uiState.strictMode,
+                                                enabled = uiState.selectedSessionMode == SessionMode.COUNTDOWN,
+                                                onClick = { onToggleStrictMode(!uiState.strictMode) },
+                                                label = { Text("Strict", maxLines = 1, softWrap = false) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Lock,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("home_strict_chip")
+                                            )
+                                        }
+                                    }
+
+                                    if (onDurationSelect != null && uiState.selectedSessionMode == SessionMode.COUNTDOWN) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            durationPresets.forEach { (sec, label) ->
+                                                FilterChip(
+                                                    selected = uiState.selectedDurationSeconds == sec,
+                                                    onClick = { onDurationSelect(sec) },
+                                                    label = { Text(label, maxLines = 1, softWrap = false) },
+                                                    modifier = Modifier.testTag("home_duration_chip_$sec")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            },
-            shape = RoundedCornerShape(12.dp),
-            singleLine = true
-        )
 
-        Spacer(modifier = Modifier.height(12.dp))
+                // 2. App Selection Search & Summary
+                item(key = "focus_app_search") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = onSearchChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("app_search_field"),
+                            placeholder = { Text("Search apps to block") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                            trailingIcon = {
+                                if (uiState.searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchChange("") }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            singleLine = true
+                        )
 
-        // Selected count and actions row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "${uiState.selectedPackages.size} apps selected",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (uiState.selectedPackages.isEmpty()) {
+                                        "Choose distracting apps"
+                                    } else {
+                                        "${uiState.selectedPackages.size} ${if (uiState.selectedPackages.size == 1) "app" else "apps"} selected"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (uiState.selectedPackages.isNotEmpty()) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
 
-            if (uiState.selectedPackages.isNotEmpty()) {
-                TextButton(onClick = onClearSelection) {
-                    Text("Clear Selection", color = MaterialTheme.colorScheme.error)
+                            if (uiState.selectedPackages.isNotEmpty()) {
+                                TextButton(
+                                    onClick = onClearSelection,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Clear all", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+
+                        if (selectedAppsByPkg.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                selectedAppsByPkg.forEach { selectedApp ->
+                                    InputChip(
+                                        selected = true,
+                                        onClick = { onTogglePackage(selectedApp.packageName) },
+                                        label = {
+                                            Text(
+                                                text = selectedApp.appName,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Remove ${selectedApp.appName}",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Apps List (solid elevated tonal cards for crisp legibility & smooth scroll)
+                if (uiState.isLoadingApps) {
+                    item(key = "apps_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator()
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                text = "Loading your apps…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (uiState.filteredApps.isEmpty()) {
+                    item(key = "apps_empty") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = ext.elevatedCardSurface,
+                            border = BorderStroke(1.dp, ext.subtleCardBorder)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SearchOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "No apps found. Try a different search.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(uiState.filteredApps, key = { it.packageName }) { app ->
+                        val isSelected = uiState.selectedPackages.contains(app.packageName)
+                        AppItemRow(
+                            app = app,
+                            isSelected = isSelected,
+                            onToggle = { onTogglePackage(app.packageName) },
+                            showPackageName = app.appName in duplicateAppNames
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Apps list
-        if (uiState.isLoadingApps) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-        } else if (uiState.filteredApps.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No matching launchable apps found.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(uiState.filteredApps, key = { it.packageName }) { app ->
-                    val isSelected = uiState.selectedPackages.contains(app.packageName)
-                    AppItemRow(
-                        app = app,
-                        isSelected = isSelected,
-                        onToggle = { onTogglePackage(app.packageName) }
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Confirm button
-        Button(
-            onClick = onConfigureSession,
-            enabled = uiState.selectedPackages.isNotEmpty(),
+        // 4. Floating Selective Liquid Glass Action Dock
+        ZuneshaFocusActionDock(
+            selectedCount = uiState.selectedPackages.size,
+            sessionSummaryText = sessionSummaryTitle,
+            backdrop = dockBackdrop,
+            onConfigureSession = onConfigureSession,
+            onStartSession = onStartSession,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("confirm_selection_button"),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(
-                text = if (uiState.selectedPackages.isEmpty()) "Select Apps to Block" else "Configure Session (${uiState.selectedPackages.size})",
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-        }
+                .align(Alignment.BottomCenter)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = bottomContentPadding + 6.dp
+                )
+        )
     }
 }
 
@@ -1186,54 +1533,64 @@ fun SelectAppsScreen(
 fun AppItemRow(
     app: InstalledApp,
     isSelected: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    showPackageName: Boolean = false
 ) {
     val canToggle = app.isEligible || isSelected
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = canToggle) { onToggle() }
             .testTag("app_row_${app.packageName}"),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = when {
-                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                !app.isEligible -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                else -> MaterialTheme.colorScheme.surface
-            }
-        ),
-        border = if (isSelected) {
-            CardDefaults.outlinedCardBorder()
-        } else {
-            null
+        shape = RoundedCornerShape(16.dp),
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer
+            !app.isEligible -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        },
+        border = when {
+            isSelected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+            else -> null
         }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (app.icon != null) {
+                val appIconBitmap = remember(app.packageName, app.icon) {
+                    app.icon.toBitmap(96, 96).asImageBitmap()
+                }
                 Image(
-                    bitmap = app.icon.toBitmap(96, 96).asImageBitmap(),
-                    contentDescription = app.appName,
+                    bitmap = appIconBitmap,
+                    contentDescription = null,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(11.dp))
                 )
             } else {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (app.isEligible) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = app.appName.take(1).uppercase(),
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = if (app.isEligible) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
             }
@@ -1245,14 +1602,13 @@ fun AppItemRow(
                     text = app.appName,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (canToggle) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = app.packageName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canToggle) 1f else 0.6f),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else if (canToggle) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1260,7 +1616,15 @@ fun AppItemRow(
                     Text(
                         text = if (isSelected) "Protected system app — tap to remove" else "Protected system app (not blockable)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isSelected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = if (isSelected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (showPackageName) {
+                    Text(
+                        text = app.packageName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1271,7 +1635,11 @@ fun AppItemRow(
                 checked = isSelected,
                 enabled = canToggle,
                 onCheckedChange = { if (canToggle) onToggle() },
-                modifier = Modifier.testTag("app_checkbox_${app.packageName}")
+                modifier = Modifier
+                    .semantics {
+                        contentDescription = if (isSelected) "Deselect ${app.appName}" else "Select ${app.appName}"
+                    }
+                    .testTag("app_checkbox_${app.packageName}")
             )
         }
     }
@@ -1280,6 +1648,7 @@ fun AppItemRow(
 // ====================================================================
 // SCREEN 3: Session Duration & Strict Mode Configuration
 // ====================================================================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SessionSetupScreen(
     uiState: BlockUiState,
@@ -1295,8 +1664,10 @@ fun SessionSetupScreen(
     onSessionNameChange: (String) -> Unit = {},
     onNoteChange: (String) -> Unit = {},
     onToggleTag: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomContentPadding: Dp = 0.dp
 ) {
+    val ext = LocalZuneshaColors.current
     val durationPresets = listOf(
         Pair(60L, "1 min (Test)"),
         Pair(300L, "5 min"),
@@ -1314,162 +1685,191 @@ fun SessionSetupScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = bottomContentPadding + 12.dp
+            )
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Back navigation
+            // Back navigation with 48dp accessible touch target
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { onBackToApps() }
-                    .padding(vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Change Selected Apps (${uiState.selectedPackages.size})", style = MaterialTheme.typography.bodyMedium)
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Session Configuration",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Mode selector (Countdown vs Stopwatch)
-            Text(
-                text = "Timer Mode",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = uiState.selectedSessionMode == SessionMode.COUNTDOWN,
-                    onClick = { onModeSelect(SessionMode.COUNTDOWN) },
-                    label = { Text("Countdown") },
-                    modifier = Modifier.testTag("mode_countdown_chip")
-                )
-                FilterChip(
-                    selected = uiState.selectedSessionMode == SessionMode.STOPWATCH,
-                    onClick = { onModeSelect(SessionMode.STOPWATCH) },
-                    label = { Text("Stopwatch") },
-                    modifier = Modifier.testTag("mode_stopwatch_chip")
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            if (uiState.selectedSessionMode == SessionMode.COUNTDOWN) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to app selection")
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Select Focus Duration",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    text = "${uiState.selectedPackages.size} ${if (uiState.selectedPackages.size == 1) "app" else "apps"} selected · Edit",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    durationPresets.forEach { (seconds, label) ->
-                        val isSelected = uiState.selectedDurationSeconds == seconds
-                        OutlinedButton(
-                            onClick = { onDurationSelect(seconds) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("duration_button_$seconds"),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = if (isSelected) {
-                                ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            } else {
-                                ButtonDefaults.outlinedButtonColors()
-                            }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Plan your focus",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Selected apps stay blocked while focus runs and unlock automatically during pauses or breaks.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Timer Mode & Duration Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = ext.elevatedCardSurface,
+                border = BorderStroke(1.dp, ext.subtleCardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "How would you like to focus?",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = uiState.selectedSessionMode == SessionMode.COUNTDOWN,
+                            onClick = { onModeSelect(SessionMode.COUNTDOWN) },
+                            label = { Text("Countdown") },
+                            modifier = Modifier.testTag("mode_countdown_chip")
+                        )
+                        FilterChip(
+                            selected = uiState.selectedSessionMode == SessionMode.STOPWATCH,
+                            onClick = { onModeSelect(SessionMode.STOPWATCH) },
+                            label = { Text("Stopwatch") },
+                            modifier = Modifier.testTag("mode_stopwatch_chip")
+                        )
+                    }
+
+                    if (uiState.selectedSessionMode == SessionMode.COUNTDOWN) {
+                        Text(
+                            text = "Focus duration",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(text = label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+                            durationPresets.forEach { (seconds, label) ->
+                                val isSelected = uiState.selectedDurationSeconds == seconds
+                                OutlinedButton(
+                                    onClick = { onDurationSelect(seconds) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("duration_button_$seconds"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary else ext.subtleCardBorder
+                                    ),
+                                    colors = if (isSelected) {
+                                        ButtonDefaults.outlinedButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    } else {
+                                        ButtonDefaults.outlinedButtonColors()
+                                    }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                        ) {
+                            Text(
+                                text = "Stopwatch counts focus time upward until you finish (Standard Mode only). Selected apps stay blocked while running and unlock if paused or on break.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Break after each round",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        breakPresets.forEach { (sec, label) ->
+                            FilterChip(
+                                selected = uiState.selectedBreakSeconds == sec,
+                                onClick = { onBreakSelect(sec) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("break_chip_$sec")
+                            )
+                        }
+                    }
+
+                    if (uiState.selectedSessionMode == SessionMode.COUNTDOWN) {
+                        Text(
+                            text = "Focus rounds",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(1, 2, 3, 4).forEach { count ->
+                                FilterChip(
+                                    selected = uiState.selectedCycles == count,
+                                    onClick = { onCyclesSelect(count) },
+                                    label = { Text("${count}x") },
+                                    modifier = Modifier.testTag("cycles_chip_$count")
+                                )
+                            }
                         }
                     }
                 }
-            } else {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = "Stopwatch Mode counts focus time up continuously until you finish (Standard Mode only). Selected apps stay blocked while running and become available if paused or on a break.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Breaks & Rounds
-            Text(
-                text = "Break After Focus Round",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                breakPresets.forEach { (sec, label) ->
-                    FilterChip(
-                        selected = uiState.selectedBreakSeconds == sec,
-                        onClick = { onBreakSelect(sec) },
-                        label = { Text(label) },
-                        modifier = Modifier.testTag("break_chip_$sec")
-                    )
-                }
-            }
-
-            if (uiState.selectedSessionMode == SessionMode.COUNTDOWN) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Focus Rounds (Cycles)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1, 2, 3, 4).forEach { count ->
-                        FilterChip(
-                            selected = uiState.selectedCycles == count,
-                            onClick = { onCyclesSelect(count) },
-                            label = { Text("${count}x") },
-                            modifier = Modifier.testTag("cycles_chip_$count")
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Pause & Break Rule: Selected apps are unlocked and available during Pause and Break phases. Strict Mode locks focus until scheduled rounds expire and disables pausing or skipping.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
 
             // Strict Mode Card
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (uiState.strictMode) {
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    }
+                shape = RoundedCornerShape(18.dp),
+                color = if (uiState.strictMode) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                } else {
+                    ext.elevatedCardSurface
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.strictMode) MaterialTheme.colorScheme.error.copy(alpha = 0.45f) else ext.subtleCardBorder
                 )
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1478,7 +1878,7 @@ fun SessionSetupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
@@ -1496,7 +1896,9 @@ fun SessionSetupScreen(
                             checked = uiState.strictMode,
                             enabled = uiState.selectedSessionMode == SessionMode.COUNTDOWN,
                             onCheckedChange = onToggleStrictMode,
-                            modifier = Modifier.testTag("strict_mode_switch")
+                            modifier = Modifier
+                                .semantics { contentDescription = "Strict Mode" }
+                                .testTag("strict_mode_switch")
                         )
                     }
 
@@ -1506,7 +1908,7 @@ fun SessionSetupScreen(
                         text = if (uiState.selectedSessionMode == SessionMode.STOPWATCH) {
                             "Unavailable in Stopwatch mode (requires a fixed end time)."
                         } else {
-                            "When active, focus sessions cannot be paused or cancelled early and blocked app lists cannot be altered until scheduled rounds finish."
+                            "Locks focus until scheduled rounds end — pausing, editing blocked apps, and early cancellation stay disabled."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1514,166 +1916,85 @@ fun SessionSetupScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            // Protection Status Feedback (Theme-safe semantic banners)
+            if (uiState.strictMode) {
+                if (uiState.isOverlayPermissionGranted) {
+                    ZuneshaStatusBanner(
+                        icon = Icons.Default.Layers,
+                        title = "Window protection ready",
+                        subtitle = "Zunesha can cover selected apps in split-screen and floating windows during focus.",
+                        isWarning = false
+                    )
+                } else {
+                    ZuneshaStatusBanner(
+                        icon = Icons.Default.Layers,
+                        title = "Overlay Permission: Required",
+                        subtitle = "Strict Mode requires Display Over Other Apps permission to prevent split-screen and floating-window bypasses.",
+                        isWarning = true,
+                        action = {
+                            Button(
+                                onClick = onGrantOverlayPermission,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = ext.warningAccent)
+                            ) {
+                                Text("Grant Overlay Permission", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    )
+                }
+
+                ZuneshaStatusBanner(
+                    icon = Icons.Default.Security,
+                    title = "Uninstall guard ready",
+                    subtitle = "During Strict Mode, Zunesha attempts to cover uninstall screens for this app.",
+                    isWarning = false
+                )
+            }
 
             // Name, Tags & Notes
-            Text(
-                text = "Session Label, Tags & Note (Optional)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            OutlinedTextField(
-                value = uiState.sessionNameDraft,
-                onValueChange = onSessionNameChange,
-                label = { Text("Session name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            TagSelectorRow(
-                selectedTags = uiState.sessionTagsDraft,
-                onToggleTag = onToggleTag
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            OutlinedTextField(
-                value = uiState.sessionNoteDraft,
-                onValueChange = onNoteChange,
-                label = { Text("Goal or session note") },
-                maxLines = 2,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-        // Protection Status Feedback
-        if (uiState.strictMode) {
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Multi-Window Overlay Protection Status (Mandatory for Strict Mode)
-            if (uiState.isOverlayPermissionGranted) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color(0xFFE8F5E9)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Layers,
-                            contentDescription = null,
-                            tint = Color(0xFF2E7D32),
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Strict Overlay Protection: Active",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1B5E20)
-                            )
-                            Text(
-                                text = "Display over other apps is enabled to block split-screen & floating windows.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF2E7D32)
-                            )
-                        }
-                    }
-                }
-            } else {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color(0xFFFFF3E0)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Layers,
-                                contentDescription = null,
-                                tint = Color(0xFFE65100),
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "Overlay Permission: Required",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFE65100)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Strict Mode requires Display Over Other Apps permission to prevent split-screen and floating-window bypasses.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFBF360C)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = onGrantOverlayPermission,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Grant Overlay Permission", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Uninstall Guard Status for Strict Mode
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFFE8F5E9)
-                )
+                shape = RoundedCornerShape(18.dp),
+                color = ext.elevatedCardSurface,
+                border = BorderStroke(1.dp, ext.subtleCardBorder)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        Icons.Default.Security,
-                        contentDescription = null,
-                        tint = Color(0xFF2E7D32),
-                        modifier = Modifier.size(24.dp)
+                    Text(
+                        text = "Make it yours (optional)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Uninstall Guard: Active",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1B5E20)
-                        )
-                        Text(
-                            text = "Interception overlay protects against uninstallation attempts during Strict Mode.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF2E7D32)
-                        )
-                    }
+                    OutlinedTextField(
+                        value = uiState.sessionNameDraft,
+                        onValueChange = onSessionNameChange,
+                        label = { Text("Session name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TagSelectorRow(
+                        selectedTags = uiState.sessionTagsDraft,
+                        onToggleTag = onToggleTag
+                    )
+                    OutlinedTextField(
+                        value = uiState.sessionNoteDraft,
+                        onValueChange = onNoteChange,
+                        label = { Text("Goal or session note") },
+                        maxLines = 2,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (uiState.showOverlayPermissionPrompt) {
             AlertDialog(
@@ -1708,7 +2029,7 @@ fun SessionSetupScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -1719,7 +2040,7 @@ fun SessionSetupScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Timing is tied to your system clock (endTimeMillis). Expiration will be evaluated upon next app activity.",
+                    text = "The session uses your device clock. Without exact alarms, updates may be delayed while the app is in the background.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1731,9 +2052,9 @@ fun SessionSetupScreen(
             onClick = onStartSession,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .heightIn(min = 52.dp)
                 .testTag("start_block_button"),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) {
             Icon(Icons.Default.PlayArrow, contentDescription = null)
@@ -1764,6 +2085,7 @@ fun ActiveSessionScreen(
     var showCancelDialog by remember { mutableStateOf(false) }
 
     val session = uiState.session
+    val ext = LocalZuneshaColors.current
     val displaySeconds = if (session.mode == SessionMode.STOPWATCH && session.phase == SessionPhase.FOCUS) {
         uiState.elapsedFocusSeconds
     } else {
@@ -1793,29 +2115,29 @@ fun ActiveSessionScreen(
                         .fillMaxWidth()
                         .padding(bottom = 16.dp),
                     shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))
+                    colors = CardDefaults.cardColors(containerColor = ext.warningContainer)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE65100))
+                            Icon(Icons.Default.Warning, contentDescription = null, tint = ext.warningAccent)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Protection Compromised",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFE65100)
+                                color = ext.onWarningContainer
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Display over other apps permission was revoked. Re-enable to prevent window bypasses.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFBF360C)
+                            color = ext.onWarningContainer
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = onRestoreOverlayPermission,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text("Restore Permission")
@@ -1830,8 +2152,8 @@ fun ActiveSessionScreen(
                     .clip(CircleShape)
                     .background(
                         when {
-                            session.isOnBreak -> Color(0xFFE8F5E9)
-                            session.isPaused -> Color(0xFFFFF3E0)
+                            session.isOnBreak -> ext.successContainer
+                            session.isPaused -> ext.warningContainer
                             else -> MaterialTheme.colorScheme.primaryContainer
                         }
                     ),
@@ -1845,8 +2167,8 @@ fun ActiveSessionScreen(
                     },
                     contentDescription = null,
                     tint = when {
-                        session.isOnBreak -> Color(0xFF2E7D32)
-                        session.isPaused -> Color(0xFFE65100)
+                        session.isOnBreak -> ext.successAccent
+                        session.isPaused -> ext.warningAccent
                         else -> MaterialTheme.colorScheme.primary
                     },
                     modifier = Modifier.size(46.dp)
@@ -1857,15 +2179,14 @@ fun ActiveSessionScreen(
 
             Text(
                 text = when {
-                    session.isPaused -> "SESSION PAUSED"
-                    session.isOnBreak -> "BREAK TIME — APPS AVAILABLE"
-                    session.mode == SessionMode.STOPWATCH -> "STOPWATCH FOCUS ACTIVE"
-                    else -> "FOCUS SESSION ACTIVE"
+                    session.isPaused -> "Focus paused"
+                    session.isOnBreak -> "Break time"
+                    session.mode == SessionMode.STOPWATCH -> "Focus in progress"
+                    else -> "Focus in progress"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
-                letterSpacing = 1.2.sp,
                 textAlign = TextAlign.Center
             )
 
@@ -1882,17 +2203,25 @@ fun ActiveSessionScreen(
 
             Text(
                 text = formattedTime,
-                style = MaterialTheme.typography.displayLarge.copy(fontFamily = FontFamily.Monospace),
+                style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("countdown_timer_text")
             )
 
-            if (session.mode == SessionMode.STOPWATCH && session.phase == SessionPhase.FOCUS) {
-                Text(
-                    text = "Elapsed focus time",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Text(
+                text = if (session.mode == SessionMode.STOPWATCH && session.phase == SessionPhase.FOCUS) "Elapsed focus time" else "Time remaining",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (session.mode == SessionMode.COUNTDOWN && session.phase == SessionPhase.FOCUS && session.totalDurationSeconds > 0L) {
+                Spacer(modifier = Modifier.height(16.dp))
+                LinearProgressIndicator(
+                    progress = { (1f - uiState.remainingSeconds.toFloat() / session.totalDurationSeconds).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             }
 
@@ -1913,7 +2242,7 @@ fun ActiveSessionScreen(
             // Strict / Standard Mode badge
             Surface(
                 shape = CircleShape,
-                color = if (session.strictMode) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surfaceVariant
+                color = if (session.strictMode) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -1922,15 +2251,15 @@ fun ActiveSessionScreen(
                     Icon(
                         imageVector = if (session.strictMode) Icons.Default.Lock else Icons.Default.Info,
                         contentDescription = null,
-                        tint = if (session.strictMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (session.strictMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (session.strictMode) "Strict Mode: Locked until expiration" else "Standard Mode",
+                        text = if (session.strictMode) "Strict mode · locked until the end" else "Standard mode",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (session.strictMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (session.strictMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1940,7 +2269,7 @@ fun ActiveSessionScreen(
                 Text(
                     text = "Selected apps are available while paused.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFE65100),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
                 )
@@ -1949,7 +2278,7 @@ fun ActiveSessionScreen(
                 Text(
                     text = "On break — selected apps are temporarily available until focus resumes.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF2E7D32),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
                 )
@@ -1957,30 +2286,12 @@ fun ActiveSessionScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Blocked apps overview
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "${if (session.isBlockingActiveAt()) "Blocked" else "Paused/Break Unlocked"} Applications (${session.blockedPackages.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = session.blockedPackages.sorted().joinToString(separator = "\n"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
+            FocusSessionAppsCard(
+                session.blockedPackages,
+                uiState.installedApps,
+                uiState.isLoadingApps,
+                session.isBlockingActiveAt()
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -1996,7 +2307,7 @@ fun ActiveSessionScreen(
                         onClick = onFinishStopwatch,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("finish_stopwatch_button"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -2009,7 +2320,7 @@ fun ActiveSessionScreen(
                         onClick = onSkipBreak,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("skip_break_button"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -2021,7 +2332,7 @@ fun ActiveSessionScreen(
                             onClick = onTogglePause,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("pause_resume_button"),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -2031,7 +2342,7 @@ fun ActiveSessionScreen(
                             onClick = onTakeBreak,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("take_break_button"),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -2044,7 +2355,7 @@ fun ActiveSessionScreen(
                     onClick = { showCancelDialog = true },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("cancel_session_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -2102,17 +2413,18 @@ fun SessionCompleteScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        val ext = LocalZuneshaColors.current
         Box(
             modifier = Modifier
                 .size(96.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFE8F5E9)),
+                .background(if (ext.isDark) ext.successContainer else Color(0xFFE8F5E9)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Default.CheckCircle,
                 contentDescription = null,
-                tint = Color(0xFF2E7D32),
+                tint = if (ext.isDark) ext.successAccent else Color(0xFF2E7D32),
                 modifier = Modifier.size(56.dp)
             )
         }
