@@ -663,10 +663,9 @@ class SessionIntegrityAndUiTest {
     // -------------------------------------------------------------
 
     @Test
-    fun appInfoDetection_api36ComposeHeaderAndEntityId_matchesZuneshaOnly() {
+    fun appInfoDetection_retiredAndNeverInterceptsSettingsOrAppInfo() {
         val engine = UninstallDetectionEngine("com.example.appblock", "Zunesha")
 
-        // 1. API 36 Compose Settings "App info" with "Zunesha" header TextView
         val zuneshaAppInfo = buildSettingsWindow(
             title = "App info",
             children = listOf(
@@ -676,21 +675,14 @@ class SessionIntegrityAndUiTest {
                 node(text = "Force stop")
             )
         )
-        assertTrue(engine.evaluateWindow(zuneshaAppInfo).isZuneshaUninstallFlow)
+        assertFalse(engine.evaluateWindow(zuneshaAppInfo).isZuneshaUninstallFlow)
 
-        // 2. API 36 Settings "App info" for Chrome -> must NOT trigger
         val chromeAppInfo = buildSettingsWindow(
             title = "App info",
-            children = listOf(
-                node(text = "Chrome"),
-                node(text = "Archive"),
-                node(text = "Disable"),
-                node(text = "Force stop")
-            )
+            children = listOf(node(text = "Chrome"), node(text = "Disable"))
         )
         assertFalse(engine.evaluateWindow(chromeAppInfo).isZuneshaUninstallFlow)
 
-        // 3. Legacy entity_header_title viewId match for Zunesha vs unrelated app
         val legacyZunesha = buildSettingsWindow(
             title = "App info",
             children = listOf(
@@ -698,57 +690,10 @@ class SessionIntegrityAndUiTest {
                 node(text = "Zunesha", viewId = "com.android.settings:id/entity_header_title")
             )
         )
-        assertTrue(engine.evaluateWindow(legacyZunesha).isZuneshaUninstallFlow)
+        assertFalse(engine.evaluateWindow(legacyZunesha).isZuneshaUninstallFlow)
 
-        val legacyOther = buildSettingsWindow(
-            title = "App info",
-            children = listOf(
-                node(text = "Zunesha"), // even if other text says Zunesha, explicit entity_header_title belongs to YouTube
-                node(text = "YouTube", viewId = "com.android.settings:id/entity_header_title")
-            )
-        )
-        assertFalse(engine.evaluateWindow(legacyOther).isZuneshaUninstallFlow)
-
-        // 4. "All apps" list containing Zunesha must NOT trigger
-        val allAppsList = buildSettingsWindow(
-            title = "All apps",
-            children = listOf(
-                node(text = "Zunesha"),
-                node(text = "22.61 MB")
-            )
-        )
-        assertFalse(engine.evaluateWindow(allAppsList).isZuneshaUninstallFlow)
-
-        // 5. General Settings ("Network & internet") must NOT trigger
-        val wifiSettings = buildSettingsWindow(
-            title = "Network & internet",
-            children = listOf(node(text = "Zunesha"))
-        )
-        assertFalse(engine.evaluateWindow(wifiSettings).isZuneshaUninstallFlow)
-
-        // 6. Localized French App Info title ("Infos sur l'appli")
-        val frenchAppInfo = buildSettingsWindow(
-            title = "Infos sur l'appli",
-            children = listOf(node(text = "Zunesha"), node(text = "Désinstaller"))
-        )
-        assertTrue(engine.evaluateWindow(frenchAppInfo).isZuneshaUninstallFlow)
-
-        // 7. Password or EditText node inside App info must NEVER be matched
-        val passwordNodeWindow = buildSettingsWindow(
-            title = "App info",
-            children = listOf(
-                node(text = "Zunesha", isPassword = true),
-                node(text = "Zunesha", isEditable = true, className = "android.widget.EditText")
-            )
-        )
-        assertFalse(engine.evaluateWindow(passwordNodeWindow).isZuneshaUninstallFlow)
-
-        // 8. Real API 36 SpaActivity Compose nesting: ScrollView with 11 rows pushes header past BFS-20
         val nestedApi36Zunesha = buildNestedSpaAppInfoWindow("Zunesha")
-        assertTrue(engine.evaluateWindow(nestedApi36Zunesha).isZuneshaUninstallFlow)
-
-        val nestedApi36Chrome = buildNestedSpaAppInfoWindow("Chrome")
-        assertFalse(engine.evaluateWindow(nestedApi36Chrome).isZuneshaUninstallFlow)
+        assertFalse(engine.evaluateWindow(nestedApi36Zunesha).isZuneshaUninstallFlow)
     }
 
     @Test
@@ -906,12 +851,12 @@ class SessionIntegrityAndUiTest {
 
         val vm = BlockViewModel(app, sessionManager, repo, preferences)
 
-        // Helper to evaluate every combination of (accessibility, overlay, batteryExempt)
+        // Helper to evaluate every combination of (accessibility, overlay) -> only Accessibility is required
         val cases = listOf(
             Triple(false, false, 0) to false,
-            Triple(true, false, 1) to false,
-            Triple(false, true, 1) to false,
-            Triple(true, true, 2) to true
+            Triple(true, false, 1) to true,
+            Triple(false, true, 0) to false,
+            Triple(true, true, 1) to true
         )
 
         for ((inputs, expectedReady) in cases) {
@@ -922,7 +867,7 @@ class SessionIntegrityAndUiTest {
             vm.refreshState()
 
             val state = vm.uiState.value
-            assertEquals(2, state.totalRequiredProtections)
+            assertEquals(1, state.totalRequiredProtections)
             assertEquals("Count mismatch for access=$access overlay=$overlay", expectedCount, state.requiredProtectionsCompleted)
             assertEquals("Readiness mismatch for access=$access overlay=$overlay", expectedReady, state.isSetupReady)
             assertTrue("Reviewed flag must remain tracked separately", state.isBatterySettingsReviewed)
@@ -934,7 +879,7 @@ class SessionIntegrityAndUiTest {
         vm.overlayChecker = { true }
         vm.batteryExemptionChecker = { true }
         vm.refreshState()
-        assertEquals(1, vm.uiState.value.requiredProtectionsCompleted)
+        assertEquals(0, vm.uiState.value.requiredProtectionsCompleted)
         assertFalse(vm.uiState.value.isSetupReady)
         assertTrue(vm.uiState.value.isBatteryOptimizationIgnored)
     }
@@ -949,8 +894,8 @@ class SessionIntegrityAndUiTest {
                         isOverlayPermissionGranted = true,
                         isBatteryOptimizationIgnored = false,
                         isBatterySettingsReviewed = true,
-                        requiredProtectionsCompleted = 1,
-                        totalRequiredProtections = 2,
+                        requiredProtectionsCompleted = 0,
+                        totalRequiredProtections = 1,
                         isSetupReady = false
                     ),
                     onCompleteSetup = {},
@@ -961,11 +906,11 @@ class SessionIntegrityAndUiTest {
             }
         }
 
-        composeTestRule.onNodeWithText("1 of 2 required protections enabled").assertIsDisplayed()
+        composeTestRule.onNodeWithText("0 of 1 required protection enabled").assertIsDisplayed()
         composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasText("Settings opened — exemption not active"))
         composeTestRule.onNodeWithText("Settings opened — exemption not active").assertIsDisplayed()
-        composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasText("Complete Setup (1/2 Enabled)"))
-        composeTestRule.onNodeWithText("Complete Setup (1/2 Enabled)").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasText("Complete Setup (0/1 Enabled)"))
+        composeTestRule.onNodeWithText("Complete Setup (0/1 Enabled)").assertIsDisplayed()
     }
 
     @Test
@@ -1013,16 +958,20 @@ class SessionIntegrityAndUiTest {
     }
 
     @Test
-    fun wakeLockPermission_declaredAndBlockOverlayControllerUsesAccessibilityOverlayWithoutFlickerLoop() {
+    fun leastPrivilegeManifest_omitsWakeLockAndInternet_andOverlayAvoidsFlickerLoop() {
         @Suppress("DEPRECATION")
         val pkgInfo = context.packageManager.getPackageInfo(
             context.packageName,
             android.content.pm.PackageManager.GET_PERMISSIONS
         )
         val requested = pkgInfo.requestedPermissions?.toSet() ?: emptySet()
-        assertTrue(
-            "WAKE_LOCK permission must be declared to prevent SecurityException on OEM HOME intents",
+        assertFalse(
+            "Unused WAKE_LOCK permission must NOT be declared",
             requested.contains(android.Manifest.permission.WAKE_LOCK)
+        )
+        assertFalse(
+            "INTERNET permission must NOT be declared in offline-first Zunesha",
+            requested.contains(android.Manifest.permission.INTERNET)
         )
 
         val service = com.example.appblock.service.AppBlockAccessibilityService()

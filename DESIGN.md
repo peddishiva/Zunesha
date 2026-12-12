@@ -1,20 +1,18 @@
 ---
 name: Zunesha
-description: A focused Android interface with charcoal surfaces and a warm accent.
+description: A calm, minimal, Apple-inspired Android focus and digital-wellbeing interface built with Material 3.
 colors:
-  dark-background: "#111010"
-  dark-surface: "#1b1918"
-  dark-surface-variant: "#302a28"
-  dark-primary: "#f7f4f2"
-  dark-on-primary: "#211a18"
-  dark-primary-container: "#633029"
-  dark-on-primary-container: "#ffdad4"
-  dark-text: "#f3edea"
-  light-background: "#f9f7f5"
-  light-surface: "#fffbf9"
-  light-primary: "#a5261c"
-  light-on-primary: "#ffffff"
-  light-text: "#201a19"
+  dark-background: "#000000"
+  dark-surface: "#1C1C1E"
+  dark-surface-variant: "#2C2C2E"
+  dark-primary: "#0A84FF"
+  dark-on-primary: "#FFFFFF"
+  dark-text: "#F5F5F7"
+  light-background: "#F2F2F7"
+  light-surface: "#FFFFFF"
+  light-primary: "#007AFF"
+  light-on-primary: "#FFFFFF"
+  light-text: "#1C1C1E"
 typography:
   headline:
     fontFamily: "sans-serif"
@@ -31,43 +29,36 @@ typography:
 
 ## Overview
 
-**Creative North Star: "Focused warmth"**
-
-Zunesha uses quiet charcoal surfaces, bold readable headings, and warm red accents to make a focus session feel intentional. The visual direction adapts the contrast and rounded controls of the supplied references while keeping Zunesha's own content, Android interactions, and identity.
+Zunesha uses calm, minimal tonal surfaces, strong typographic hierarchy, and restrained semantic accents so focus sessions, screen-time insights, and schedules stay effortless to scan.
 
 **Key Characteristics:**
 
-- Dark charcoal and bright primary actions, with a complementary warm light theme.
-- Clear hierarchy for the current session, progress, and next action.
-- Selective glass navigation and action surfaces, with an opaque fallback.
+- Crisp light and dark Material 3 surfaces with quiet inset grouped lists.
+- Generous spacing, tabular numerals for live timers, and clear visual hierarchy.
+- Lightweight native bottom navigation and non-overlapping docked primary actions.
 
 ## Colors
 
-Material color roles come from `Color.kt` and `Theme.kt`. The dark primary action uses an almost white surface with dark text; warm red containers distinguish selected or focus-related elements. The light scheme uses a deeper red primary on warm paper. Success and warning states use their own paired semantic colors rather than relying on the accent alone.
+Material color roles come from `Color.kt` and `Theme.kt`. Success, warning, and destructive states use dedicated paired semantic roles rather than relying on color alone.
 
 ## Typography
 
-The Material type scale uses the system sans-serif family. Headline medium is bold at 28sp with a 34sp line height; body medium is regular at 14sp with a 20sp line height. Smaller labels use tabular numerals where configured. Sizes use sp so text follows the device font scale.
+The Material type scale uses the system sans-serif family with tabular numerals (`tnum`) on live countdowns and elapsed timers. Sizes use `sp` so text scales with system font preferences.
 
 ## Layout
 
-Screens use vertical scrolling for content and reserve space for the floating bottom navigation and focus action dock. Related information is grouped, and prominent actions remain easy to find. Respect system window insets, keyboard space, and large-text wrapping.
+Screens use vertical scrolling for content and reserve dedicated clearance for the bottom navigation bar and docked Start Focus action so interactive controls never overlap content. Respect system window insets, keyboard space, and large-text wrapping.
 
-## Elevation & Depth
+## Shapes & Elevation
 
-Depth comes from tonal surfaces and selectively applied backdrop blur and refraction. The glass implementation uses an opaque tonal surface when effects are unavailable or reduced motion is enabled. Keep text and controls legible against content behind floating surfaces.
-
-## Shapes
-
-Cards and action buttons use rounded corners; the floating navigation has a 30dp radius and selected tab shapes use a 24dp radius. The focus action dock has a 24dp radius, with 16dp action buttons.
+Cards, inset list groups, segmented controls, and action buttons use soft rounded geometry with clean tonal separation rather than heavy shadows or stacked borders.
 
 ## Components
 
-- **Primary buttons:** Use the theme's primary and on-primary roles, with a visible disabled state and an accessible touch target.
-- **Cards and lists:** Use surface roles and clear selected states. Show app names and icons; package identifiers are for disambiguation or unavailable-app fallback.
-- **Navigation:** The four labelled destinations use a floating glass container and preserve tab semantics. Selection uses a distinct tonal shape.
-- **Focus action dock:** Keeps the primary focus action and setup action reachable while preserving scroll clearance.
-- **Status and permission panels:** Use semantic colors, explain the state in text, and retain the full meaning of permission disclosures.
+- **Primary buttons:** Use the theme's primary and on-primary roles, with a visible disabled state and at least 48dp accessible touch targets.
+- **Lists & rows:** Use grouped inset containers with hairline dividers, app icons, and clear selected indicators.
+- **Navigation:** Four labelled bottom destinations (`Focus`, `Stats`, `Schedules`, `History`) with accessible tab semantics.
+- **Status & permission panels:** Use clear, truthful disclosures for Accessibility Service, optional overlay, Usage Access, and UPI/banking safety.
 
 ## Do's and Don'ts
 
@@ -75,10 +66,10 @@ Cards and action buttons use rounded corners; the floating navigation has a 30dp
 
 - **Do** preserve light and dark color-role pairings and test with larger system text.
 - **Do** use clear labels and at least 48dp touch targets for interactive controls.
-- **Do** preserve the glass fallback for reduced motion and older Android versions.
+- **Do** keep blocking pause and Android Accessibility Settings shortcuts easy to reach.
 
 ### Don't:
 
-- **Don't** copy the reference app's logos, automotive imagery, or unrelated features.
 - **Don't** use color alone to communicate selection, warning, or completion.
-- **Don't** let floating surfaces obscure the last item or block a primary action.
+- **Don't** let floating surfaces obscure list items or primary actions.
+- **Don't** add unrelated third-party branding or visual clutter.

@@ -1,26 +1,66 @@
 package com.example.appblock.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +85,10 @@ internal fun formatDurationShort(millis: Long): String {
     }
 }
 
+/**
+ * Clean, open-canvas Session Completion Summary Screen.
+ * Focus time & daily goal ring sit directly on the canvas with hairline dividers and an inset reflection form.
+ */
 @Composable
 fun SessionCompleteSummaryScreen(
     uiState: BlockUiState,
@@ -53,202 +97,270 @@ fun SessionCompleteSummaryScreen(
     onViewHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ext = LocalZuneshaColors.current
     val summary = uiState.latestSummary
     val focusMs = summary?.focusMillis ?: uiState.session.accumulatedFocusMillis
     val pausedMs = summary?.pausedMillis ?: uiState.session.accumulatedPausedMillis
     val breakMs = summary?.breakMillis ?: uiState.session.accumulatedBreakMillis
     val entryId = summary?.id ?: uiState.session.sessionId
+    val goal = uiState.dailyGoalProgress
 
     var noteText by remember(entryId) { mutableStateOf(summary?.note ?: uiState.session.note) }
     var selectedTags by remember(entryId) { mutableStateOf(summary?.tags ?: uiState.session.tags) }
     var noteSavedFeedback by remember(entryId) { mutableStateOf(false) }
+
     val summaryTitle = when (summary?.outcome) {
         SessionOutcome.CANCELLED -> "Session ended early"
         SessionOutcome.INTERRUPTED -> "Session interrupted"
         SessionOutcome.COMPLETED -> "Focus session complete"
         null -> "Focus session ended"
     }
+    val isFullCompletion = summary?.outcome == SessionOutcome.COMPLETED || summary?.outcome == null
+    val accent = if (isFullCompletion) ext.successAccent else ext.warningAccent
+    val goalPercent = (goal.progressFraction * 100).toInt().coerceIn(0, 100)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp)
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .widthIn(max = ZuneshaTokens.ContentMaxWidth)
+                .fillMaxSize()
+                .imePadding()
+                .padding(horizontal = ZuneshaTokens.ScreenHorizontalPadding, vertical = ZuneshaTokens.SpaceSM)
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(48.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = summaryTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = "Your session has ended. Review your focus time below.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Session Breakdown Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = summary?.sessionName ?: uiState.session.sessionName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                // Editorial Header
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        StatMetricChip("Focus", formatDurationShort(focusMs), Modifier.weight(1f))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatMetricChip("Paused", formatDurationShort(pausedMs), Modifier.weight(1f))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatMetricChip("Break", formatDurationShort(breakMs), Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(if (isFullCompletion) ext.successContainer else ext.warningContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isFullCompletion) Icons.Default.CheckCircle else Icons.Default.Flag,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = (summary?.sessionName ?: uiState.session.sessionName).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    val goal = uiState.dailyGoalProgress
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                            text = "Today's goal: ${goal.completedMinutes} / ${goal.targetMinutes} min",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    LinearProgressIndicator(
-                        progress = { goal.progressFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                        text = summaryTitle,
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 30.sp,
+                            lineHeight = 35.sp,
+                            letterSpacing = (-0.6).sp
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(14.dp))
+                // Open-Canvas Focused Time + Daily Goal Ring
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "FOCUSED TIME",
+                                style = MaterialTheme.typography.labelSmall,
+                                letterSpacing = 0.9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = formatDurationShort(focusMs),
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontSize = 36.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Today: ${goal.completedMinutes} / ${goal.targetMinutes} min",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = if (goal.isGoalMet) ext.successAccent else MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
 
-            // Reflection Notes & Tags Editor Card
-            if (entryId.isNotBlank()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    border = CardDefaults.outlinedCardBorder()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Reflect on this session",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        TagSelectorRow(
-                            selectedTags = selectedTags,
-                            onToggleTag = { tag ->
-                                selectedTags = if (selectedTags.contains(tag)) selectedTags - tag else selectedTags + tag
-                                noteSavedFeedback = false
-                            }
-                        )
-                        OutlinedTextField(
-                            value = noteText,
-                            onValueChange = {
-                                noteText = it
-                                noteSavedFeedback = false
-                            },
-                            label = { Text("Add a note (optional)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 3
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        AppleProgressRing(
+                            progress = goal.progressFraction,
+                            ringColor = if (goal.isGoalMet) ext.successAccent else MaterialTheme.colorScheme.primary,
+                            size = 76.dp,
+                            strokeWidth = 6.dp
                         ) {
-                            if (noteSavedFeedback) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = "Saved to history",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = "$goalPercent%",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
-                            } else {
-                                Spacer(modifier = Modifier.width(1.dp))
+                                Text(
+                                    text = "GOAL",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            TextButton(
-                                onClick = {
-                                    onUpdateNotesAndTags(entryId, noteText, selectedTags)
-                                    noteSavedFeedback = true
-                                }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    AppleHairlineDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    AppleMetricStrip(
+                        items = listOf(
+                            "Focus" to formatDurationShort(focusMs),
+                            "Paused" to formatDurationShort(pausedMs),
+                            "Break" to formatDurationShort(breakMs)
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    AppleHairlineDivider()
+                }
+
+                // Inset Reflection Group
+                if (entryId.isNotBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppleSettingsSectionLabel(text = "Reflection")
+                        AppleInsetListContainer {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                TagSelectorRow(
+                                    selectedTags = selectedTags,
+                                    onToggleTag = { tag ->
+                                        selectedTags = if (selectedTags.contains(tag)) selectedTags - tag else selectedTags + tag
+                                        noteSavedFeedback = false
+                                    }
+                                )
+                            }
+                            AppleHairlineDivider(startIndent = 16.dp)
+                            TextField(
+                                value = noteText,
+                                onValueChange = {
+                                    noteText = it
+                                    noteSavedFeedback = false
+                                },
+                                placeholder = { Text("What did you accomplish? (optional)") },
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent
+                                )
+                            )
+                            AppleHairlineDivider(startIndent = 16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Save note and tags")
+                                Text(
+                                    text = if (noteSavedFeedback) "Saved to history" else "Add tags or notes anytime",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (noteSavedFeedback) ext.successAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        onUpdateNotesAndTags(entryId, noteText, selectedTags)
+                                        noteSavedFeedback = true
+                                    }
+                                ) {
+                                    Text("Save", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        Button(
-            onClick = onStartAnother,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .testTag("block_another_button"),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(
-                text = "Start another session",
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = onViewHistory,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text("View history")
+            val anotherInteraction = remember { MutableInteractionSource() }
+            Button(
+                onClick = onStartAnother,
+                interactionSource = anotherInteraction,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ZuneshaTokens.PrimaryButtonHeight)
+                    .glassPressScale(anotherInteraction)
+                    .testTag("block_another_button"),
+                shape = RoundedCornerShape(ZuneshaTokens.RadiusButton),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
+            ) {
+                Text(
+                    text = "Start another session",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.5.sp
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            TextButton(
+                onClick = onViewHistory,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ZuneshaTokens.MinTouchTarget)
+            ) {
+                Text("View full summary", fontWeight = FontWeight.Medium)
+            }
         }
     }
 }
 
 @Composable
 fun StatMetricChip(label: String, value: String, modifier: Modifier = Modifier) {
+    val ext = LocalZuneshaColors.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surface
+        shape = RoundedCornerShape(12.dp),
+        color = ext.groupedInsetSurface
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
@@ -261,10 +373,12 @@ fun StatMetricChip(label: String, value: String, modifier: Modifier = Modifier) 
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -278,22 +392,43 @@ fun TagSelectorRow(
     selectedTags: Set<String>,
     onToggleTag: (String) -> Unit
 ) {
+    val ext = LocalZuneshaColors.current
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         BlockViewModel.AVAILABLE_TAGS.forEach { tag ->
             val selected = selectedTags.contains(tag)
-            FilterChip(
-                selected = selected,
+            Surface(
                 onClick = { onToggleTag(tag) },
-                label = { Text(tag) }
-            )
+                shape = RoundedCornerShape(50),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    ext.softFill
+                }
+            ) {
+                Text(
+                    text = tag,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                )
+            }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Minimalist Apple Health-inspired History & Daily Goals Screen.
+ * Open-canvas daily goal ring centerpiece + hairline-divided activity log.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryAndGoalsScreen(
     uiState: BlockUiState,
@@ -303,123 +438,198 @@ fun HistoryAndGoalsScreen(
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp
 ) {
-    var showGoalDialog by remember { mutableStateOf(false) }
+    val ext = LocalZuneshaColors.current
+    var showGoalSheet by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<SessionHistoryEntry?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    val totalLoggedMillis = remember(uiState.sessionHistory) {
+        uiState.sessionHistory.sumOf { it.focusMillis }
+    }
+
+    Box(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 16.dp,
-            bottom = 16.dp + bottomContentPadding
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentAlignment = Alignment.TopCenter
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Your focus history",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "A little progress adds up. See how you spent your focus time.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        item {
-            DailyGoalCard(
-                progress = uiState.dailyGoalProgress,
-                onEditGoal = { showGoalDialog = true }
-            )
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Session History (${uiState.sessionHistory.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                if (uiState.sessionHistory.isNotEmpty()) {
-                    TextButton(onClick = { showClearDialog = true }) {
-                        Text("Clear", color = MaterialTheme.colorScheme.error)
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = ZuneshaTokens.ContentMaxWidth)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = ZuneshaTokens.ScreenHorizontalPadding,
+                end = ZuneshaTokens.ScreenHorizontalPadding,
+                top = ZuneshaTokens.SpaceXXS,
+                bottom = ZuneshaTokens.SpaceXL + bottomContentPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            // 1. Large Editorial Header
+            item(key = "history_header") {
+                AppleEditorialHeader(
+                    title = "Summary",
+                    kicker = "Activity & Goals",
+                    trailing = {
+                        TextButton(
+                            onClick = { showGoalSheet = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Edit Goal",
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
-                }
+                )
+                Spacer(modifier = Modifier.height(16.dp))
             }
-        }
 
-        if (uiState.sessionHistory.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("empty_history_card"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                ) {
+            // 2. Open-Canvas Activity Ring Hero
+            item(key = "history_daily_goal") {
+                AppleHealthGoalHero(
+                    progress = uiState.dailyGoalProgress,
+                    sessionCount = uiState.sessionHistory.size,
+                    totalLoggedMillis = totalLoggedMillis,
+                    onEditGoal = { showGoalSheet = true }
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                AppleHairlineDivider()
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+
+            // 3. Recent Sessions Section Label
+            item(key = "history_list_header") {
+                AppleSettingsSectionLabel(
+                    text = "Recent Sessions (${uiState.sessionHistory.size})",
+                    trailing = if (uiState.sessionHistory.isNotEmpty()) {
+                        {
+                            TextButton(
+                                onClick = { showClearDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Text(
+                                    text = "Clear",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            // 4. Empty State OR Open-Canvas Hairline-Divided Timeline Log
+            if (uiState.sessionHistory.isEmpty()) {
+                item(key = "history_empty") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
+                            .padding(horizontal = 16.dp, vertical = 36.dp)
+                            .testTag("empty_history_card"),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.History,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = "No focus sessions yet",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Start a focus session to see your focus, pause, and break time here.",
+                            text = "Complete your first focus session to build your daily ring and activity log.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
                     }
                 }
-            }
-        } else {
-            items(uiState.sessionHistory, key = { it.id }) { entry ->
-                HistoryEntryCard(
-                    entry = entry,
-                    onEditNoteAndTags = { editingEntry = entry }
-                )
+            } else {
+                itemsIndexed(
+                    items = uiState.sessionHistory,
+                    key = { _, entry -> entry.id }
+                ) { index, entry ->
+                    TimelineHistoryRow(
+                        entry = entry,
+                        isLast = index == uiState.sessionHistory.lastIndex,
+                        onEditNoteAndTags = { editingEntry = entry }
+                    )
+                }
             }
         }
     }
 
-    if (showGoalDialog) {
+    // ModalBottomSheet: Edit Daily Focus Goal
+    if (showGoalSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var goalInput by remember { mutableStateOf(uiState.dailyGoalProgress.targetMinutes.toString()) }
         val validGoal = goalInput.toIntOrNull()?.takeIf { it in 5..720 }
         val presets = listOf(30, 60, 90, 120, 180)
-        AlertDialog(
-            onDismissRequest = { showGoalDialog = false },
-            title = { Text("Set Daily Focus Goal") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+        ModalBottomSheet(
+            onDismissRequest = { showGoalSheet = false },
+            sheetState = sheetState,
+            containerColor = Color.Transparent,
+            scrimColor = ext.sheetScrim,
+            dragHandle = null,
+            shape = RoundedCornerShape(topStart = ZuneshaTokens.RadiusSheet, topEnd = ZuneshaTokens.RadiusSheet)
+        ) {
+            ZuneshaGlassSheetBody(tintColor = MaterialTheme.colorScheme.primary) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = ZuneshaTokens.SpaceXL)
+                        .padding(top = 6.dp, bottom = ZuneshaTokens.SpaceXL),
+                    verticalArrangement = Arrangement.spacedBy(ZuneshaTokens.SpaceMD)
+                ) {
+                    Text(
+                        text = "Daily Focus Goal",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         presets.forEach { preset ->
-                            FilterChip(
-                                selected = goalInput == preset.toString(),
+                            val selected = goalInput == preset.toString()
+                            Surface(
                                 onClick = { goalInput = preset.toString() },
-                                label = { Text("${preset}m") }
-                            )
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else ext.softFill
+                            ) {
+                                Text(
+                                    text = "${preset}m",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                )
+                            }
                         }
                     }
                     OutlinedTextField(
@@ -429,37 +639,66 @@ fun HistoryAndGoalsScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         isError = goalInput.isNotEmpty() && validGoal == null,
                         supportingText = {
-                            if (goalInput.isNotEmpty() && validGoal == null) Text("Enter a value from 5 to 720 minutes")
+                            if (goalInput.isNotEmpty() && validGoal == null) {
+                                Text("Enter a value from 5 to 720 minutes")
+                            }
                         },
                         singleLine = true,
+                        shape = RoundedCornerShape(ZuneshaTokens.RadiusMedium),
                         modifier = Modifier.fillMaxWidth()
                     )
-                }
-            },
-            confirmButton = {
-                Button(enabled = validGoal != null, onClick = {
-                    validGoal?.let(onSaveDailyGoalMinutes)
-                    showGoalDialog = false
-                }) {
-                    Text("Save Goal")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showGoalDialog = false }) {
-                    Text("Cancel")
+                    Button(
+                        enabled = validGoal != null,
+                        onClick = {
+                            validGoal?.let(onSaveDailyGoalMinutes)
+                            showGoalSheet = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = ZuneshaTokens.PrimaryButtonHeight),
+                        shape = RoundedCornerShape(ZuneshaTokens.RadiusButton),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+                    ) {
+                        Text("Save Goal", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    }
                 }
             }
-        )
+        }
     }
 
+    // ModalBottomSheet: Edit Session Notes & Tags
     editingEntry?.let { entry ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var noteDraft by remember(entry.id) { mutableStateOf(entry.note) }
         var tagsDraft by remember(entry.id) { mutableStateOf(entry.tags) }
-        AlertDialog(
+
+        ModalBottomSheet(
             onDismissRequest = { editingEntry = null },
-            title = { Text("Edit Notes & Tags") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            sheetState = sheetState,
+            containerColor = Color.Transparent,
+            scrimColor = ext.sheetScrim,
+            dragHandle = null,
+            shape = RoundedCornerShape(topStart = ZuneshaTokens.RadiusSheet, topEnd = ZuneshaTokens.RadiusSheet)
+        ) {
+            ZuneshaGlassSheetBody(tintColor = MaterialTheme.colorScheme.primary) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = ZuneshaTokens.SpaceXL)
+                        .padding(top = 6.dp, bottom = ZuneshaTokens.SpaceXL),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = entry.sessionName,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     TagSelectorRow(
                         selectedTags = tagsDraft,
                         onToggleTag = { tag ->
@@ -471,37 +710,40 @@ fun HistoryAndGoalsScreen(
                         onValueChange = { noteDraft = it },
                         label = { Text("Session note") },
                         maxLines = 4,
+                        shape = RoundedCornerShape(ZuneshaTokens.RadiusMedium),
                         modifier = Modifier.fillMaxWidth()
                     )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onUpdateNotesAndTags(entry.id, noteDraft, tagsDraft)
-                    editingEntry = null
-                }) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingEntry = null }) {
-                    Text("Cancel")
+                    Button(
+                        onClick = {
+                            onUpdateNotesAndTags(entry.id, noteDraft, tagsDraft)
+                            editingEntry = null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = ZuneshaTokens.PrimaryButtonHeight),
+                        shape = RoundedCornerShape(ZuneshaTokens.RadiusButton),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+                    ) {
+                        Text("Save Changes", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    }
                 }
             }
-        )
+        }
     }
 
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("Clear Session History?") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Clear Session History?", fontWeight = FontWeight.SemiBold) },
             text = { Text("This deletes all saved focus session records from this device.") },
             confirmButton = {
                 TextButton(onClick = {
                     onClearHistory()
                     showClearDialog = false
                 }) {
-                    Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    Text("Clear", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -514,161 +756,233 @@ fun HistoryAndGoalsScreen(
 }
 
 @Composable
-private fun DailyGoalCard(
+private fun AppleHealthGoalHero(
     progress: DailyGoalProgress,
+    sessionCount: Int,
+    totalLoggedMillis: Long,
     onEditGoal: () -> Unit
 ) {
-    Card(
+    val ext = LocalZuneshaColors.current
+    val ringColor = if (progress.isGoalMet) ext.successAccent else MaterialTheme.colorScheme.primary
+    val percent = (progress.progressFraction * 100).toInt().coerceIn(0, 100)
+    val remainingMin = (progress.targetMinutes - progress.completedMinutes).coerceAtLeast(0L)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("daily_goal_card"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onEditGoal() }
+            .padding(vertical = 8.dp)
+            .testTag("daily_goal_card")
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppleProgressRing(
+                progress = progress.progressFraction,
+                ringColor = ringColor,
+                size = 94.dp,
+                strokeWidth = 7.dp
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Daily Focus Goal",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold
+                        text = "$percent%",
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "TODAY",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(onClick = onEditGoal) { Text("Edit Goal") }
             }
-            Text(
-                text = "${progress.completedMinutes} / ${progress.targetMinutes} min",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "focused today",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            LinearProgressIndicator(
-                progress = { progress.progressFraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant
-            )
-            if (progress.isGoalMet) {
-                Spacer(modifier = Modifier.height(6.dp))
+
+            Spacer(modifier = Modifier.width(20.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Text(
-                    text = "Daily goal achieved today!",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
+                    text = "DAILY FOCUS GOAL",
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 0.8.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ringColor
+                )
+                Text(
+                    text = "${progress.completedMinutes} / ${progress.targetMinutes} min",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (progress.isGoalMet) {
+                        "Goal reached today"
+                    } else {
+                        "$remainingMin min left to goal"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        if (sessionCount > 0) {
+            Spacer(modifier = Modifier.height(16.dp))
+            AppleMetricStrip(
+                items = listOf(
+                    "Sessions" to sessionCount.toString(),
+                    "Total Logged" to formatDurationShort(totalLoggedMillis)
+                )
+            )
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HistoryEntryCard(
+private fun TimelineHistoryRow(
     entry: SessionHistoryEntry,
+    isLast: Boolean,
     onEditNoteAndTags: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
-    val extendedColors = LocalZuneshaColors.current
-    val (outcomeLabel, badgeBg, badgeFg) = when (entry.outcome) {
-        SessionOutcome.COMPLETED -> Triple("Completed", extendedColors.successContainer, extendedColors.onSuccessContainer)
-        SessionOutcome.CANCELLED -> Triple("Ended Early", extendedColors.warningContainer, extendedColors.onWarningContainer)
-        SessionOutcome.INTERRUPTED -> Triple("Interrupted", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+    val dateFormat = remember { SimpleDateFormat("MMM d · h:mm a", Locale.getDefault()) }
+    val ext = LocalZuneshaColors.current
+    val (outcomeLabel, accentColor) = when (entry.outcome) {
+        SessionOutcome.COMPLETED -> "Completed" to ext.successAccent
+        SessionOutcome.CANCELLED -> "Ended Early" to ext.warningAccent
+        SessionOutcome.INTERRUPTED -> "Interrupted" to MaterialTheme.colorScheme.error
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onEditNoteAndTags() }
+                .padding(vertical = 15.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            // Slim Apple Health timeline outcome accent bar
+            Box(
+                modifier = Modifier
+                    .padding(top = 3.dp)
+                    .width(3.dp)
+                    .height(38.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entry.sessionName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${dateFormat.format(Date(entry.startedAtMillis))} · ${if (entry.mode == SessionMode.STOPWATCH) "Stopwatch" else "Countdown"}${if (entry.strictMode) " · Strict" else ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = formatDurationShort(entry.focusMillis),
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = outcomeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = accentColor
+                        )
+                    }
+                }
+
+                val extras = buildList {
+                    if (entry.pausedMillis > 0L) add("Paused ${formatDurationShort(entry.pausedMillis)}")
+                    if (entry.breakMillis > 0L) add("Break ${formatDurationShort(entry.breakMillis)}")
+                    add("${entry.blockedPackages.size} ${if (entry.blockedPackages.size == 1) "app" else "apps"}")
+                }.joinToString(" · ")
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = entry.sessionName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${dateFormat.format(Date(entry.startedAtMillis))} • ${if (entry.mode == SessionMode.STOPWATCH) "Stopwatch" else "Countdown"}${if (entry.strictMode) " • Strict" else ""}",
+                        text = extras,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit note and tags",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(14.dp)
                     )
                 }
-                Surface(shape = CircleShape, color = badgeBg) {
-                    Text(
-                        text = outcomeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeFg,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StatMetricChip("Focus", formatDurationShort(entry.focusMillis), Modifier.weight(1f))
-                StatMetricChip("Paused", formatDurationShort(entry.pausedMillis), Modifier.weight(1f))
-                StatMetricChip("Break", formatDurationShort(entry.breakMillis), Modifier.weight(1f))
-            }
-
-            if (entry.tags.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    entry.tags.forEach { tag ->
-                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                            Text(tag, style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                if (entry.tags.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        entry.tags.forEach { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = ext.groupedInsetSurface
+                            ) {
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (entry.note.isNotBlank()) {
-                Text(
-                    text = entry.note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${entry.blockedPackages.size} ${if (entry.blockedPackages.size == 1) "app" else "apps"} · ${entry.completedCycles}/${entry.totalCycles} rounds",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onEditNoteAndTags) {
-                    Text("Edit note & tags")
+                if (entry.note.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = entry.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+        }
+
+        if (!isLast) {
+            AppleHairlineDivider(startIndent = 15.dp)
         }
     }
 }

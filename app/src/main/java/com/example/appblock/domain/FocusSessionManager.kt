@@ -55,6 +55,10 @@ class FocusSessionManager(
         fun registerWindowReconcileListener(listener: (() -> Unit)?) {
             windowReconcileListener = listener
         }
+
+        fun notifyWindowReconcile() {
+            windowReconcileListener?.invoke()
+        }
     }
 
     private val _sessionState = MutableStateFlow(preferences.loadSession())

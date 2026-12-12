@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
 import com.example.appblock.model.PendingSchedulePrompt
@@ -46,11 +47,7 @@ class ZuneshaNotificationHelper(
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return false
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            nm.areNotificationsEnabled()
-        } else {
-            true
-        }
+        return nm.areNotificationsEnabled()
     }
 
     fun ensureChannels() {
@@ -77,14 +74,11 @@ class ZuneshaNotificationHelper(
         nm.createNotificationChannel(limitChannel)
     }
 
-    /**
-     * Posts a local notification prompting the user to start or skip a scheduled session.
-     * Complies with Android 10-16 background activity restrictions by avoiding background Activity starts
-     * and full-screen intents; clicking either notification action carries user interaction privilege.
-     */
     fun showSchedulePromptNotification(prompt: PendingSchedulePrompt): Boolean {
         if (!hasNotificationPermission()) {
-            Log.i(TAG, "POST_NOTIFICATIONS denied or disabled; keeping pending schedule prompt in-app only.")
+            if (BuildConfig.DEBUG) {
+                Log.i(TAG, "POST_NOTIFICATIONS denied or disabled; keeping pending schedule prompt in-app only.")
+            }
             return false
         }
         val nm = notificationManager ?: return false
@@ -129,7 +123,7 @@ class ZuneshaNotificationHelper(
         val bodyText = "${prompt.durationMinutes} min • ${prompt.packages.size} app(s) • $modeLabel"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_SCHEDULES)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_zunesha)
             .setContentTitle("Focus Schedule: ${prompt.scheduleName}")
             .setContentText(bodyText)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -143,7 +137,9 @@ class ZuneshaNotificationHelper(
             nm.notify(SCHEDULE_NOTIFICATION_ID, notification)
             true
         } catch (se: SecurityException) {
-            Log.w(TAG, "SecurityException posting schedule notification: ${se.message}")
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "SecurityException posting schedule notification: ${se.message}")
+            }
             false
         }
     }
@@ -185,7 +181,7 @@ class ZuneshaNotificationHelper(
         val message = "Used ~${usedMinutes} min of ${limitMinutes} min daily limit today."
 
         val notification = NotificationCompat.Builder(context, CHANNEL_LIMITS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_zunesha)
             .setContentTitle(title)
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -197,7 +193,9 @@ class ZuneshaNotificationHelper(
             nm.notify(LIMIT_NOTIFICATION_BASE_ID + (packageName.hashCode() and 0x0FFF), notification)
             true
         } catch (se: SecurityException) {
-            Log.w(TAG, "SecurityException posting limit notification: ${se.message}")
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "SecurityException posting limit notification: ${se.message}")
+            }
             false
         }
     }

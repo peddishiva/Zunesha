@@ -254,7 +254,8 @@ class FocusHomeRedesignTest {
             .performScrollTo()
             .assertContentDescriptionEquals("Strict Mode")
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Overlay Permission: Required").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Optional window overlay").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("In-app Strict Mode lock").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("start_block_button").assertIsDisplayed()
     }
 }

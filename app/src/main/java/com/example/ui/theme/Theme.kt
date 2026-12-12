@@ -30,7 +30,31 @@ data class ZuneshaExtendedColors(
     val glassBorder: Color,
     val glassHighlight: Color,
     val ambientGlowTop: Color,
-    val ambientGlowBottom: Color
+    val ambientGlowBottom: Color,
+    val groupedInsetSurface: Color = elevatedCardSurface,
+    val hairlineDivider: Color = subtleCardBorder,
+    val softFill: Color = subtleCardBorder,
+    val segmentThumb: Color = elevatedCardSurface,
+    val switchTrackOff: Color = subtleCardBorder,
+    val dialTrack: Color = subtleCardBorder,
+    val dialTick: Color = subtleCardBorder,
+    val chartIndigo: Color = Color(0xFF5856D6),
+    val chartNeutral: Color = Color(0xFFAEAEB2),
+    val liveBannerSurface: Color = Color(0xFF1C1C1E),
+    val liveBannerAccent: Color = Color(0xFF64B5F6),
+    // Clean minimal surface & scrim tokens (kept backward-compatible in name)
+    val ambientCanvasBase: Color = ambientGlowTop,
+    val ambientGlowMid: Color = ambientGlowBottom,
+    val glassSurfaceTop: Color = glassFrostSurface,
+    val glassSurfaceBottom: Color = glassFallbackSurface,
+    val glassElevatedTop: Color = glassFallbackSurface,
+    val glassElevatedBottom: Color = glassFrostSurface,
+    val glassSpecularStart: Color = glassHighlight,
+    val glassSpecularMid: Color = glassBorder,
+    val glassSpecularEnd: Color = glassBorder,
+    val glassInnerSheen: Color = glassHighlight,
+    val glassShadow: Color = Color.Black.copy(alpha = 0.06f),
+    val sheetScrim: Color = Color.Black.copy(alpha = 0.30f)
 )
 
 private val LightExtendedColors = ZuneshaExtendedColors(
@@ -42,13 +66,36 @@ private val LightExtendedColors = ZuneshaExtendedColors(
     onWarningContainer = ZuneshaOnWarningContainerLight,
     warningAccent = ZuneshaWarningAccentLight,
     elevatedCardSurface = Color(0xFFFFFFFF),
-    subtleCardBorder = Color(0xFFE2D4CF),
-    glassFrostSurface = Color(0xFFFFFBF9).copy(alpha = 0.87f),
-    glassFallbackSurface = Color(0xFFF9F4F1),
-    glassBorder = Color(0xFFFFFFFF).copy(alpha = 0.86f),
-    glassHighlight = Color(0xFFFFFFFF).copy(alpha = 0.60f),
-    ambientGlowTop = Color(0xFFFFE4DC),
-    ambientGlowBottom = Color(0xFFF5E9E4)
+    subtleCardBorder = Color(0xFFEAEAEF),
+    glassFrostSurface = Color(0xFFFAFAFB),
+    glassFallbackSurface = Color(0xFFFFFFFF),
+    glassBorder = Color(0xFFE5E5EA),
+    glassHighlight = Color(0xFFFFFFFF),
+    ambientCanvasBase = Color(0xFFFAFAFB),
+    ambientGlowTop = Color(0xFFFAFAFB),
+    ambientGlowMid = Color(0xFFFAFAFB),
+    ambientGlowBottom = Color(0xFFFAFAFB),
+    groupedInsetSurface = Color(0xFFF2F2F7),
+    hairlineDivider = Color(0xFFE6E6EB),
+    softFill = Color(0xFFEEEEF3),
+    segmentThumb = Color(0xFFFFFFFF),
+    switchTrackOff = Color(0xFFD1D1D6),
+    dialTrack = Color(0xFFEBEBF0),
+    dialTick = Color(0xFFC7C7CC),
+    chartIndigo = Color(0xFF5856D6),
+    chartNeutral = Color(0xFFC7C7CC),
+    liveBannerSurface = Color(0xFF1C1C1E),
+    liveBannerAccent = Color(0xFF64B5F6),
+    glassSurfaceTop = Color(0xFFFFFFFF),
+    glassSurfaceBottom = Color(0xFFFFFFFF),
+    glassElevatedTop = Color(0xFFFFFFFF),
+    glassElevatedBottom = Color(0xFFFFFFFF),
+    glassSpecularStart = Color(0xFFEAEAEF),
+    glassSpecularMid = Color(0xFFEAEAEF),
+    glassSpecularEnd = Color(0xFFEAEAEF),
+    glassInnerSheen = Color.Transparent,
+    glassShadow = Color(0xFF000000).copy(alpha = 0.05f),
+    sheetScrim = Color(0xFF000000).copy(alpha = 0.28f)
 )
 
 private val DarkExtendedColors = ZuneshaExtendedColors(
@@ -59,14 +106,37 @@ private val DarkExtendedColors = ZuneshaExtendedColors(
     warningContainer = ZuneshaWarningContainerDark,
     onWarningContainer = ZuneshaOnWarningContainerDark,
     warningAccent = ZuneshaWarningAccentDark,
-    elevatedCardSurface = Color(0xFF231F1E),
-    subtleCardBorder = Color(0xFF4A3E3A),
-    glassFrostSurface = Color(0xFF211C1A).copy(alpha = 0.88f),
-    glassFallbackSurface = Color(0xFF24201E),
-    glassBorder = Color(0xFFEAC1B4).copy(alpha = 0.25f),
-    glassHighlight = Color(0xFFFFE7DF).copy(alpha = 0.24f),
-    ambientGlowTop = Color(0xFF61291D),
-    ambientGlowBottom = Color(0xFF261714)
+    elevatedCardSurface = Color(0xFF141416),
+    subtleCardBorder = Color(0xFF262629),
+    glassFrostSurface = Color(0xFF0B0B0D),
+    glassFallbackSurface = Color(0xFF141416),
+    glassBorder = Color(0xFF262629),
+    glassHighlight = Color(0xFF2C2C2E),
+    ambientCanvasBase = Color(0xFF000000),
+    ambientGlowTop = Color(0xFF000000),
+    ambientGlowMid = Color(0xFF000000),
+    ambientGlowBottom = Color(0xFF000000),
+    groupedInsetSurface = Color(0xFF1C1C1E),
+    hairlineDivider = Color(0xFF242427),
+    softFill = Color(0xFF1F1F23),
+    segmentThumb = Color(0xFF2C2C30),
+    switchTrackOff = Color(0xFF3A3A3C),
+    dialTrack = Color(0xFF1E1E22),
+    dialTick = Color(0xFF48484A),
+    chartIndigo = Color(0xFF7D7AFF),
+    chartNeutral = Color(0xFF565B69),
+    liveBannerSurface = Color(0xFF1C1C1E),
+    liveBannerAccent = Color(0xFF64B5F6),
+    glassSurfaceTop = Color(0xFF141416),
+    glassSurfaceBottom = Color(0xFF141416),
+    glassElevatedTop = Color(0xFF18181B),
+    glassElevatedBottom = Color(0xFF18181B),
+    glassSpecularStart = Color(0xFF262629),
+    glassSpecularMid = Color(0xFF262629),
+    glassSpecularEnd = Color(0xFF262629),
+    glassInnerSheen = Color.Transparent,
+    glassShadow = Color(0xFF000000).copy(alpha = 0.30f),
+    sheetScrim = Color(0xFF000000).copy(alpha = 0.56f)
 )
 
 val LocalZuneshaColors = staticCompositionLocalOf { LightExtendedColors }
@@ -91,7 +161,11 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = ZuneshaSurfaceVariantDark,
     onSurfaceVariant = ZuneshaOnSurfaceVariantDark,
     outline = ZuneshaOutlineDark,
-    outlineVariant = ZuneshaOutlineVariantDark
+    outlineVariant = ZuneshaOutlineVariantDark,
+    error = ZuneshaErrorDark,
+    onError = ZuneshaOnErrorDark,
+    errorContainer = ZuneshaErrorContainerDark,
+    onErrorContainer = ZuneshaOnErrorContainerDark
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -114,13 +188,16 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = ZuneshaSurfaceVariantLight,
     onSurfaceVariant = ZuneshaOnSurfaceVariantLight,
     outline = ZuneshaOutlineLight,
-    outlineVariant = ZuneshaOutlineVariantLight
+    outlineVariant = ZuneshaOutlineVariantLight,
+    error = ZuneshaErrorLight,
+    onError = ZuneshaOnErrorLight,
+    errorContainer = ZuneshaErrorContainerLight,
+    onErrorContainer = ZuneshaOnErrorContainerLight
 )
 
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Keep the reference-inspired palette by default; callers can still opt into Material You.
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {

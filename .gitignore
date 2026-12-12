@@ -52,3 +52,9 @@ GoogleService-Info.plist
 /APP_WORKING_CONDITION_REPORT.md
 /CODEX_PROJECT_STATUS.md
 /ZUNESHA_LLM_BRIEFING_REPORT.md
+
+# Internal AI Studio and design-tool artifacts
+.aistudio/
+.impeccable/
+public/assets/aistudio/
+

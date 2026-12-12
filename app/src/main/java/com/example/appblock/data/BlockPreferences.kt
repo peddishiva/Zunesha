@@ -3,6 +3,7 @@ package com.example.appblock.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.example.BuildConfig
 import com.example.appblock.model.AppDailyLimit
 import com.example.appblock.model.DailyGoalConfig
 import com.example.appblock.model.FocusSchedule
@@ -42,6 +43,7 @@ class BlockPreferences(context: Context) {
         private const val KEY_STRICT_MODE = "strict_mode"
         private const val KEY_INITIAL_SETUP_COMPLETED = "initial_setup_completed"
         private const val KEY_BATTERY_PROTECTION_REVIEWED = "battery_protection_reviewed"
+        private const val KEY_BLOCKING_PAUSED = "blocking_paused"
 
         // Extended session lifecycle fields
         private const val KEY_SESSION_NAME = "session_name"
@@ -98,10 +100,12 @@ class BlockPreferences(context: Context) {
         } else {
             ""
         }
-        Log.i(
-            TAG,
-            "Persisting FocusSession: id=${session.sessionId}, mode=${session.mode}, phase=${session.phase}, status=${session.status}, cycle=${session.currentCycle}/${session.totalCycles}, primary=$primaryPackage ($primaryLabel), strict=${session.strictMode}, expiresAt=${session.endTimeMillis}"
-        )
+        if (BuildConfig.DEBUG) {
+            Log.i(
+                TAG,
+                "Persisting FocusSession: id=${session.sessionId}, mode=${session.mode}, phase=${session.phase}, status=${session.status}, cycle=${session.currentCycle}/${session.totalCycles}, primary=$primaryPackage ($primaryLabel), strict=${session.strictMode}, expiresAt=${session.endTimeMillis}"
+            )
+        }
         prefs.edit()
             .putString(KEY_SESSION_ID, session.sessionId)
             .putString(KEY_STATUS, session.status.name)
@@ -697,7 +701,7 @@ class BlockPreferences(context: Context) {
      */
     fun clearLock() {
         synchronized(SESSION_LOCK) {
-            Log.i(TAG, "Clearing session preferences to IDLE")
+            if (BuildConfig.DEBUG) Log.i(TAG, "Clearing session preferences to IDLE")
             prefs.edit()
                 .putString(KEY_STATUS, SessionStatus.IDLE.name)
                 .remove(KEY_SESSION_ID)
@@ -743,6 +747,14 @@ class BlockPreferences(context: Context) {
 
     fun setBatteryProtectionReviewed(reviewed: Boolean) {
         prefs.edit().putBoolean(KEY_BATTERY_PROTECTION_REVIEWED, reviewed).apply()
+    }
+
+    fun isBlockingPaused(): Boolean {
+        return prefs.getBoolean(KEY_BLOCKING_PAUSED, false)
+    }
+
+    fun setBlockingPaused(paused: Boolean) {
+        prefs.edit().putBoolean(KEY_BLOCKING_PAUSED, paused).commit()
     }
 
     /**

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import com.example.BuildConfig
 import com.example.appblock.receiver.BlockExpirationReceiver
 import com.example.appblock.receiver.ScheduleReceiver
 
@@ -107,10 +108,12 @@ class TimerManager(
         )
 
         val secondsUntilExpire = (triggerAtMillis - now) / 1000L
-        Log.i(
-            TAG,
-            "Scheduling OS alarm for package '$targetPackage' at $triggerAtMillis (in ${secondsUntilExpire}s)"
-        )
+        if (BuildConfig.DEBUG) {
+            Log.i(
+                TAG,
+                "Scheduling OS alarm for package '$targetPackage' at $triggerAtMillis (in ${secondsUntilExpire}s)"
+            )
+        }
 
         scheduleSingleAlarm(triggerAtMillis, pendingIntent, "expiration")
     }
@@ -163,15 +166,21 @@ class TimerManager(
                     triggerAtMillis,
                     pendingIntent
                 )
-                Log.i(TAG, "AlarmManager exact alarm scheduled successfully for $label (setExactAndAllowWhileIdle)")
+                if (BuildConfig.DEBUG) {
+                    Log.i(TAG, "AlarmManager exact alarm scheduled successfully for $label (setExactAndAllowWhileIdle)")
+                }
             } else {
-                Log.w(TAG, "Exact alarm permission not granted. Falling back to setAndAllowWhileIdle for $label.")
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "Exact alarm permission not granted. Falling back to setAndAllowWhileIdle for $label.")
+                }
                 am.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     triggerAtMillis,
                     pendingIntent
                 )
-                Log.i(TAG, "AlarmManager inexact alarm scheduled successfully for $label (fallback)")
+                if (BuildConfig.DEBUG) {
+                    Log.i(TAG, "AlarmManager inexact alarm scheduled successfully for $label (fallback)")
+                }
             }
         } catch (se: SecurityException) {
             Log.w(TAG, "SecurityException scheduling exact alarm for $label. Falling back to setAndAllowWhileIdle.", se)
@@ -224,7 +233,9 @@ class TimerManager(
         )
 
         if (pendingIntent != null) {
-            Log.i(TAG, "Canceling scheduled expiration alarm")
+            if (BuildConfig.DEBUG) {
+                Log.i(TAG, "Canceling scheduled expiration alarm")
+            }
             try {
                 alarmManager.cancel(pendingIntent)
                 pendingIntent.cancel()

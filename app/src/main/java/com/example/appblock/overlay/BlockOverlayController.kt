@@ -7,12 +7,14 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -23,15 +25,18 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
+import com.example.R
+import com.example.appblock.data.AppRepository
 import com.example.appblock.model.BlockReason
 import com.example.appblock.model.DailyLimitEvaluation
 import com.example.appblock.model.FocusSession
 import com.example.appblock.model.SessionMode
+import java.util.Locale
 
 /**
- * Manages the window-level blocking overlay using accessibility/application overlays.
- * Covers blocked application windows in split-screen, floating, and pop-up modes for both
- * Focus Sessions and Daily App Limits.
+ * Manages the optional window-level blocking overlay using accessibility/application overlays.
+ * Covers blocked application windows when optional overlay permission is granted.
  */
 class BlockOverlayController(
     private val context: Context,
@@ -43,6 +48,16 @@ class BlockOverlayController(
     companion object {
         private const val TAG = "BlockOverlayController"
         const val OVERLAY_TITLE_PREFIX = "AppBlock_WindowOverlay_"
+
+        @android.annotation.SuppressLint("InlinedApi")
+        internal fun resolveFallbackOverlayWindowType(sdkInt: Int = Build.VERSION.SDK_INT): Int {
+            return if (sdkInt >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -68,24 +83,29 @@ class BlockOverlayController(
     internal var onOverlayUpdated: ((String, Rect) -> Unit)? = null
     internal var onOverlayHidden: (() -> Unit)? = null
     internal var isSessionStillActive: (() -> Boolean)? = null
+    internal var isProtectedAppInForeground: (() -> Boolean)? = null
     internal var onSessionExpired: (() -> Unit)? = null
     internal var onEmergencyAccessRequested: ((String) -> Unit)? = null
 
     private val expiryTickRunnable = object : Runnable {
         override fun run() {
             if (!isShowing) return
+            if (isProtectedAppInForeground?.invoke() == true) {
+                hideOverlay()
+                return
+            }
             if (currentBlockReason == BlockReason.FOCUS_SESSION) {
                 val active = isSessionStillActive?.invoke()
                     ?: (currentMode == SessionMode.STOPWATCH || currentEndTimeMs <= 0L || System.currentTimeMillis() < currentEndTimeMs)
                 if (!active) {
-                    Log.i(TAG, "Focus block ended while overlay visible; hiding blocking overlay for $currentBlockedPackage")
+                    if (BuildConfig.DEBUG) Log.d(TAG, "Focus block ended while overlay visible; hiding blocking overlay")
                     hideOverlay()
                     onSessionExpired?.invoke()
                     return
                 }
                 overlayView?.let { updateTimerText(it) }
-                mainHandler.postDelayed(this, 1000L)
             }
+            mainHandler.postDelayed(this, 1000L)
         }
     }
 
@@ -99,13 +119,20 @@ class BlockOverlayController(
         session: FocusSession,
         dailyLimitEvaluation: DailyLimitEvaluation? = null
     ): Boolean {
+        if (AppRepository.isNeverBlockablePackage(packageName, context.packageName) ||
+            isProtectedAppInForeground?.invoke() == true
+        ) {
+            hideOverlay()
+            return false
+        }
+
         if (!canDrawOverlays()) {
-            Log.w(TAG, "Cannot show overlay: SYSTEM_ALERT_WINDOW permission not granted")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Cannot show overlay: overlay permission not granted")
             return false
         }
 
         if (bounds.width() <= 0 || bounds.height() <= 0) {
-            Log.w(TAG, "Invalid window bounds for overlay: $bounds")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Invalid window bounds for overlay: $bounds")
             return false
         }
 
@@ -153,10 +180,10 @@ class BlockOverlayController(
                 windowManager.updateViewLayout(existingView, existingParams)
                 updateOverlayContent(existingView, packageName, targetReason, dailyLimitEvaluation)
                 onOverlayUpdated?.invoke(packageName, bounds)
-                Log.d(TAG, "Updated overlay layout for $packageName at $bounds")
+                if (BuildConfig.DEBUG) Log.d(TAG, "Updated overlay layout for $packageName at $bounds")
                 return true
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to update overlay view layout: ${e.message}", e)
+                if (BuildConfig.DEBUG) Log.e(TAG, "Failed to update overlay view layout: ${e.message}", e)
                 hideOverlay()
             }
         }
@@ -164,14 +191,13 @@ class BlockOverlayController(
         return createAndAttachOverlay(packageName, bounds, session, targetReason, dailyLimitEvaluation)
     }
 
-    private fun buildLayoutParams(windowType: Int, packageName: String, bounds: Rect): WindowManager.LayoutParams {
+    internal fun buildLayoutParams(windowType: Int, packageName: String, bounds: Rect): WindowManager.LayoutParams {
         return WindowManager.LayoutParams(
             bounds.width(),
             bounds.height(),
             windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -191,13 +217,14 @@ class BlockOverlayController(
         hideOverlay()
 
         val view = buildOverlayView(packageName, session, reason, dailyLimitEvaluation)
+        val fallbackType = resolveFallbackOverlayWindowType()
         val candidateTypes = if (accessibilityService != null) {
             listOf(
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                fallbackType
             )
         } else {
-            listOf(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            listOf(fallbackType)
         }
 
         for (windowType in candidateTypes) {
@@ -218,14 +245,16 @@ class BlockOverlayController(
                 isShowing = true
                 if (reason == BlockReason.FOCUS_SESSION) {
                     updateTimerText(view)
-                    mainHandler.removeCallbacks(expiryTickRunnable)
-                    mainHandler.postDelayed(expiryTickRunnable, 1000L)
                 }
+                mainHandler.removeCallbacks(expiryTickRunnable)
+                mainHandler.postDelayed(expiryTickRunnable, 1000L)
                 onOverlayShown?.invoke(packageName, bounds)
-                Log.i(TAG, "Attached blocking overlay ($reason) for $packageName with type $windowType at $bounds")
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "Attached blocking overlay ($reason) for $packageName with type $windowType at $bounds")
+                }
                 return true
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to attach overlay window with type $windowType: ${e.message}")
+                if (BuildConfig.DEBUG) Log.w(TAG, "Failed to attach overlay window with type $windowType: ${e.message}")
             }
         }
 
@@ -241,9 +270,9 @@ class BlockOverlayController(
         }
         try {
             windowManager.removeView(view)
-            Log.i(TAG, "Removed blocking overlay for $currentBlockedPackage")
+            if (BuildConfig.DEBUG) Log.d(TAG, "Removed blocking overlay")
         } catch (e: Exception) {
-            Log.w(TAG, "Error removing overlay view: ${e.message}")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Error removing overlay view: ${e.message}")
         } finally {
             resetState()
             onOverlayHidden?.invoke()
@@ -271,7 +300,19 @@ class BlockOverlayController(
         reason: BlockReason,
         dailyLimitEvaluation: DailyLimitEvaluation?
     ): View {
-        val root = FrameLayout(context).apply {
+        val root = object : FrameLayout(context) {
+            override fun onTouchEvent(event: MotionEvent?): Boolean {
+                if (event?.action == MotionEvent.ACTION_UP) {
+                    performClick()
+                }
+                return true
+            }
+
+            override fun performClick(): Boolean {
+                super.performClick()
+                return true
+            }
+        }.apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -279,7 +320,6 @@ class BlockOverlayController(
             setBackgroundColor(Color.rgb(18, 18, 22))
             isClickable = true
             isFocusable = true
-            setOnTouchListener { _, _ -> true }
         }
 
         val scrollView = ScrollView(context).apply {
@@ -395,7 +435,7 @@ class BlockOverlayController(
             }
 
             val strictText = TextView(context).apply {
-                text = "Strict Mode Active\nNo early exit permitted"
+                text = context.getString(R.string.overlay_strict_mode_notice)
                 setTextColor(Color.rgb(255, 180, 180))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 gravity = Gravity.CENTER
@@ -406,7 +446,7 @@ class BlockOverlayController(
 
         val homeButton = Button(context).apply {
             tag = "overlay_return_home_button"
-            text = "Return to Home"
+            text = context.getString(R.string.overlay_return_home)
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 cornerRadius = dpToPx(24).toFloat()
@@ -436,7 +476,7 @@ class BlockOverlayController(
                 tag = "overlay_emergency_access_button"
                 val mins = dailyLimitEvaluation.limit.emergencyUnlockMinutes
                 val left = dailyLimitEvaluation.limit.remainingEmergencyUses()
-                text = "Emergency Access (+${mins}m, $left left)"
+                text = context.getString(R.string.overlay_emergency_access, mins, left)
                 setTextColor(Color.rgb(255, 213, 128))
                 background = GradientDrawable().apply {
                     cornerRadius = dpToPx(24).toFloat()
@@ -468,7 +508,7 @@ class BlockOverlayController(
             try {
                 homeTriggered = accessibilityService.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
             } catch (e: Exception) {
-                Log.w(TAG, "Failed performGlobalAction HOME: ${e.message}")
+                if (BuildConfig.DEBUG) Log.w(TAG, "Failed performGlobalAction HOME: ${e.message}")
             }
         }
         if (!homeTriggered) {
@@ -479,7 +519,7 @@ class BlockOverlayController(
                 }
                 context.startActivity(homeIntent)
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to start HOME intent from overlay: ${e.message}", e)
+                if (BuildConfig.DEBUG) Log.w(TAG, "Failed to start HOME intent from overlay: ${e.message}", e)
             }
         }
     }
@@ -520,14 +560,14 @@ class BlockOverlayController(
         if (mode == SessionMode.STOPWATCH) {
             val elapsed = accumulatedMs + if (segmentStartMs > 0L) (now - segmentStartMs).coerceAtLeast(0L) else 0L
             val sec = elapsed / 1000L
-            return String.format("Focus elapsed: %02d:%02d", sec / 60L, sec % 60L)
+            return String.format(Locale.US, "Focus elapsed: %02d:%02d", sec / 60L, sec % 60L)
         }
         val remainingSec = if (endTimeMs > 0L) {
             ((endTimeMs - now).coerceAtLeast(0L) + 999L) / 1000L
         } else {
             0L
         }
-        return String.format("Remaining time: %02d:%02d", remainingSec / 60L, remainingSec % 60L)
+        return String.format(Locale.US, "Remaining time: %02d:%02d", remainingSec / 60L, remainingSec % 60L)
     }
 
     private fun resolveAppLabel(packageName: String): String {

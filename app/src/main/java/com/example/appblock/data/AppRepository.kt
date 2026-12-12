@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.util.Log
+import com.example.BuildConfig
 import com.example.appblock.model.InstalledApp
 
 enum class PackageIneligibilityReason {
@@ -12,6 +13,7 @@ enum class PackageIneligibilityReason {
     SELF_PACKAGE,
     DEFAULT_LAUNCHER,
     CRITICAL_SYSTEM,
+    PROTECTED_FINANCIAL_OR_AUTH,
     NOT_INSTALLED,
     INELIGIBLE_SYSTEM_APP
 }
@@ -42,28 +44,33 @@ class AppRepository(
     companion object {
         private const val TAG = "AppBlock"
 
-        // Packages that should never be blocked for phone usability & system stability
-        val CRITICAL_PACKAGES = setOf(
-            "android",
-            "com.android.systemui",
-            "com.android.settings",
-            "com.android.providers.settings",
-            "com.android.packageinstaller",
-            "com.google.android.packageinstaller",
-            "com.android.permissioncontroller",
-            "com.google.android.permissioncontroller",
-            "com.google.android.gms",
-            "com.google.android.gsf",
-            "com.google.android.deskclock",
-            "com.android.deskclock",
-            "com.android.phone",
-            "com.android.server.telecom",
-            "com.android.emergency"
-        )
+        // Packages that should never be blocked for phone usability, OTP reception, & system stability
+        val CRITICAL_PACKAGES: Set<String> = ProtectedAppsPolicy.CRITICAL_SYSTEM_PACKAGES
+
+        // UPI, banking, payment, wallet, 2FA authenticator, password manager, and government ID packages.
+        // Protected from accidental focus blocking or daily limits.
+        val PROTECTED_FINANCIAL_AND_AUTH_PACKAGES: Set<String> =
+            ProtectedAppsPolicy.ALL_FINANCIAL_AND_AUTH_PACKAGES
+
+        /**
+         * Returns true if [packageName] is a UPI, banking, payment, or authentication app
+         * that must never be selected for focus blocking or daily app limits.
+         */
+        fun isProtectedFinancialOrAuthPackage(packageName: String): Boolean =
+            ProtectedAppsPolicy.isProtectedFinancialOrAuthPackage(packageName)
+
+        /**
+         * Defense-in-depth check used by AccessibilityService and BlockOverlayController to guarantee
+         * Zunesha itself, critical system, UPI, banking, payment, and authentication packages are never
+         * blocked or overlaid.
+         */
+        fun isNeverBlockablePackage(packageName: String, ownPackageName: String? = null): Boolean =
+            ProtectedAppsPolicy.isNeverBlockablePackage(packageName, ownPackageName)
     }
 
     /**
-     * Queries launchable applications on the device, excluding App Block, launchers, and critical system packages.
+     * Queries launchable applications on the device, excluding Zunesha, default launcher,
+     * and critical system packages, and marking protected financial/auth/system apps ineligible.
      */
     fun getLaunchableApps(): List<InstalledApp> {
         val pm = context.packageManager
@@ -74,7 +81,7 @@ class AppRepository(
         val resolveInfos = try {
             pm.queryIntentActivities(mainIntent, 0)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to query launchable activities", e)
+            if (BuildConfig.DEBUG) Log.e(TAG, "Failed to query launchable activities", e)
             emptyList()
         }
 
@@ -88,17 +95,11 @@ class AppRepository(
         for (resolveInfo in resolveInfos) {
             val pkgName = resolveInfo.activityInfo.packageName
 
-            // Avoid duplicates across multiple launcher activities in the same package
             if (seenPackages.contains(pkgName)) continue
             seenPackages.add(pkgName)
 
-            // Exclude self
             if (pkgName == currentPackage) continue
-
-            // Exclude current default launcher to prevent soft-bricking user navigation
             if (pkgName == defaultLauncherPackage) continue
-
-            // Exclude obvious critical system packages
             if (CRITICAL_PACKAGES.contains(pkgName)) continue
 
             val eligibility = evaluatePackage(
@@ -109,12 +110,12 @@ class AppRepository(
 
             val label = eligibility.label ?: try {
                 resolveInfo.loadLabel(pm).toString()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 pkgName
             }
             val icon = try {
                 resolveInfo.loadIcon(pm)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 null
             }
 
@@ -123,14 +124,13 @@ class AppRepository(
                     packageName = pkgName,
                     appName = label,
                     icon = icon,
-                    isSelected = selectedPackages.contains(pkgName),
+                    isSelected = eligibility.isEligible && selectedPackages.contains(pkgName),
                     isSuspended = false,
                     isEligible = eligibility.isEligible
                 )
             )
         }
 
-        // Sort eligible apps first, then alphabetically by app name (tie-break by packageName)
         return appList.sortedWith(
             compareByDescending<InstalledApp> { it.isEligible }
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.appName }
@@ -151,8 +151,8 @@ class AppRepository(
 
     /**
      * Authoritative policy evaluating whether [packageName] is eligible and safe to block.
-     * Covers self, current default launcher, critical system packages, installation status,
-     * and system-app eligibility (!isSystem || isUpdatedSystem || isCommonUserApp).
+     * Covers self, current default launcher, critical system packages, UPI/banking/auth apps,
+     * installation status, and system-app eligibility (!isSystem || isUpdatedSystem || isCommonUserApp).
      */
     fun evaluatePackage(
         packageName: String,
@@ -174,21 +174,31 @@ class AppRepository(
         val pm = context.packageManager
         val appInfo = try {
             pm.getApplicationInfo(packageName, 0)
-        } catch (e: PackageManager.NameNotFoundException) {
+        } catch (_: PackageManager.NameNotFoundException) {
             return PackageEligibility(packageName, isEligible = false, reason = PackageIneligibilityReason.NOT_INSTALLED)
         } catch (e: Exception) {
-            Log.w(TAG, "Could not retrieve info for package: $packageName", e)
+            if (BuildConfig.DEBUG) Log.w(TAG, "Could not retrieve info for package: $packageName", e)
             return PackageEligibility(packageName, isEligible = false, reason = PackageIneligibilityReason.NOT_INSTALLED)
+        }
+
+        val label = try {
+            pm.getApplicationLabel(appInfo).toString().ifBlank { packageName }
+        } catch (_: Exception) {
+            packageName
+        }
+
+        if (isProtectedFinancialOrAuthPackage(packageName)) {
+            return PackageEligibility(
+                packageName = packageName,
+                isEligible = false,
+                reason = PackageIneligibilityReason.PROTECTED_FINANCIAL_OR_AUTH,
+                label = label
+            )
         }
 
         val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
         val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
         val isEligible = !isSystem || isUpdatedSystem || isCommonUserApp(packageName)
-        val label = try {
-            pm.getApplicationLabel(appInfo).toString().ifBlank { packageName }
-        } catch (e: Exception) {
-            packageName
-        }
 
         return PackageEligibility(
             packageName = packageName,
@@ -216,35 +226,25 @@ class AppRepository(
         return SelectionValidationResult(validPackages = valid, rejectedPackages = rejected)
     }
 
-    /**
-     * Resolves a human-readable app label for [packageName], falling back to [packageName].
-     */
     fun getAppLabel(packageName: String): String {
         return try {
             val pm = context.packageManager
             val appInfo = pm.getApplicationInfo(packageName, 0)
             pm.getApplicationLabel(appInfo).toString().ifBlank { packageName }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             packageName
         }
     }
 
-    /**
-     * Deterministically selects a primary (packageName, label) pair for a non-empty package set.
-     */
     fun resolvePrimaryApp(packages: Set<String>): Pair<String, String> {
         if (packages.isEmpty()) return "" to ""
         val candidates = packages.map { pkg -> pkg to getAppLabel(pkg) }
-        val primary = candidates.minWith(
+        return candidates.minWith(
             compareBy<Pair<String, String>, String>(String.CASE_INSENSITIVE_ORDER) { it.second }
                 .thenBy { it.first }
         )
-        return primary
     }
 
-    /**
-     * Verifies if a package is safe and eligible to block.
-     */
     fun isSafeToBlock(packageName: String): Boolean {
         return evaluatePackage(packageName).isEligible
     }
@@ -255,24 +255,21 @@ class AppRepository(
             PackageIneligibilityReason.SELF_PACKAGE -> "Zunesha cannot block itself"
             PackageIneligibilityReason.DEFAULT_LAUNCHER -> "Default home launcher cannot be blocked"
             PackageIneligibilityReason.CRITICAL_SYSTEM -> "Critical system app is protected"
+            PackageIneligibilityReason.PROTECTED_FINANCIAL_OR_AUTH -> "Payment, banking, and authentication apps are protected and cannot be blocked"
             PackageIneligibilityReason.NOT_INSTALLED -> "App is not installed on this device"
             PackageIneligibilityReason.INELIGIBLE_SYSTEM_APP -> "Protected system app cannot be blocked"
         }
     }
 
-    /**
-     * Returns true if the package is a known user-facing app that might be installed as a system app.
-     */
     private fun isCommonUserApp(packageName: String): Boolean {
         return packageName.startsWith("com.google.android.youtube") ||
-                packageName.startsWith("com.android.chrome") ||
-                packageName.startsWith("com.google.android.apps.maps") ||
-                packageName.startsWith("com.google.android.apps.photos") ||
-                packageName.startsWith("com.instagram") ||
-                packageName.startsWith("com.facebook") ||
-                packageName.startsWith("com.snapchat") ||
-                packageName.startsWith("com.twitter") ||
-                packageName.startsWith("com.zhiliaoapp.musically")
+            packageName.startsWith("com.android.chrome") ||
+            packageName.startsWith("com.google.android.apps.maps") ||
+            packageName.startsWith("com.google.android.apps.photos") ||
+            packageName.startsWith("com.instagram") ||
+            packageName.startsWith("com.facebook") ||
+            packageName.startsWith("com.snapchat") ||
+            packageName.startsWith("com.twitter") ||
+            packageName.startsWith("com.zhiliaoapp.musically")
     }
 }
-

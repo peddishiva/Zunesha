@@ -2,6 +2,7 @@ package com.example.appblock.domain
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.appblock.data.AppRepository
 import com.example.appblock.data.BlockPreferences
 import com.example.appblock.data.FocusJsonCodec
@@ -9,6 +10,7 @@ import com.example.appblock.data.UsageStatsRepository
 import com.example.appblock.model.AppDailyLimit
 import com.example.appblock.model.DailyLimitEvaluation
 import com.example.appblock.timer.ZuneshaNotificationHelper
+import java.util.Locale
 import java.util.TimeZone
 
 /**
@@ -26,6 +28,17 @@ class AppLimitsManager(
 ) {
     companion object {
         private const val TAG = "AppLimitsManager"
+
+        @Volatile
+        private var limitsChangedListener: (() -> Unit)? = null
+
+        fun registerLimitsChangedListener(listener: (() -> Unit)?) {
+            limitsChangedListener = listener
+        }
+
+        internal fun notifyLimitsChanged() {
+            limitsChangedListener?.invoke()
+        }
     }
 
     fun hasUsageAccess(): Boolean = usageStatsRepository.hasUsageAccess()
@@ -98,13 +111,15 @@ class AppLimitsManager(
         )
         current.removeAll { it.packageName == packageName }
         current.add(updated)
-        preferences.saveAppDailyLimits(current.sortedBy { it.appName.lowercase() })
+        preferences.saveAppDailyLimits(current.sortedBy { it.appName.lowercase(Locale.US) })
+        notifyLimitsChanged()
         return SessionActionResult.Success
     }
 
     fun removeLimit(packageName: String, nowMs: Long = clockProvider()) {
         val current = getAllLimits(nowMs).filterNot { it.packageName == packageName }
         preferences.saveAppDailyLimits(current)
+        notifyLimitsChanged()
     }
 
     /**
@@ -217,7 +232,9 @@ class AppLimitsManager(
             emergencyUnlockedUntilMillis = unlockedUntil
         )
         preferences.saveAppDailyLimits(limits)
-        Log.i(TAG, "Granted ${limit.emergencyUnlockMinutes}m emergency access for $packageName until $unlockedUntil")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "Granted ${limit.emergencyUnlockMinutes}m emergency access for $packageName until $unlockedUntil")
+        }
         return SessionActionResult.Success
     }
 }

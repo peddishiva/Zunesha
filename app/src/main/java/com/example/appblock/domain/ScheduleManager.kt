@@ -2,6 +2,7 @@ package com.example.appblock.domain
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.appblock.data.AppRepository
 import com.example.appblock.data.BlockPreferences
 import com.example.appblock.data.FocusJsonCodec
@@ -205,13 +206,13 @@ class ScheduleManager(
         val todayKey = FocusJsonCodec.localDateKey(nowMs, tz)
         val todayIso = FocusJsonCodec.isoDayOfWeek(nowMs, tz)
         if (!schedule.daysOfWeek.contains(todayIso)) {
-            Log.i(TAG, "Ignoring schedule '$scheduleId': weekday $todayIso not in ${schedule.daysOfWeek}")
+            if (BuildConfig.DEBUG) Log.i(TAG, "Ignoring schedule '$scheduleId': weekday $todayIso not in ${schedule.daysOfWeek}")
             rescheduleNextAlarm(nowMs)
             return false
         }
 
         if (todayKey == schedule.lastTriggeredDateKey || todayKey == schedule.skippedDateKey) {
-            Log.i(TAG, "Ignoring duplicate schedule trigger '$scheduleId' for $todayKey")
+            if (BuildConfig.DEBUG) Log.i(TAG, "Ignoring duplicate schedule trigger '$scheduleId' for $todayKey")
             rescheduleNextAlarm(nowMs)
             return false
         }
@@ -219,7 +220,7 @@ class ScheduleManager(
         val effectiveScheduledMs = if (scheduledTimeMs > 0L) scheduledTimeMs else nowMs
         val maxWindowMs = (schedule.durationMinutes.toLong() * 60_000L).coerceAtLeast(15 * 60_000L)
         if (nowMs - effectiveScheduledMs > maxWindowMs) {
-            Log.w(TAG, "Schedule '$scheduleId' alarm delayed past scheduled window (${(nowMs - effectiveScheduledMs) / 1000L}s late). Skipping to next occurrence.")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Schedule '$scheduleId' alarm delayed past scheduled window (${(nowMs - effectiveScheduledMs) / 1000L}s late). Skipping to next occurrence.")
             val updated = schedules.map {
                 if (it.id == scheduleId) it.copy(lastTriggeredDateKey = todayKey) else it
             }
@@ -230,7 +231,7 @@ class ScheduleManager(
 
         val currentSession = sessionManager.reconcileSessionState(nowMs)
         if (currentSession.status == SessionStatus.ACTIVE && currentSession.strictMode) {
-            Log.i(TAG, "Strict Mode session currently running; holding schedule '$scheduleId' without interruption.")
+            if (BuildConfig.DEBUG) Log.i(TAG, "Strict Mode session currently running; holding schedule '$scheduleId' without interruption.")
             val updated = schedules.map {
                 if (it.id == scheduleId) it.copy(lastTriggeredDateKey = todayKey) else it
             }
@@ -241,7 +242,7 @@ class ScheduleManager(
 
         val validation = appRepository.validatePackages(schedule.packages)
         if (validation.validPackages.isEmpty()) {
-            Log.w(TAG, "Schedule '$scheduleId' has no valid eligible packages left.")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Schedule '$scheduleId' has no valid eligible packages left.")
             rescheduleNextAlarm(nowMs)
             return false
         }

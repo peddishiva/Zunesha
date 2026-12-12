@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.appblock.data.AppRepository
 import com.example.appblock.data.BlockPreferences
 import com.example.appblock.data.PackageIneligibilityReason
@@ -71,8 +72,9 @@ data class BlockUiState(
     val isBatterySettingsReviewed: Boolean = false,
     val isBatteryProtectionConfigured: Boolean = false,
     val isInitialSetupCompleted: Boolean = false,
+    val isBlockingPaused: Boolean = false,
     val requiredProtectionsCompleted: Int = 0,
-    val totalRequiredProtections: Int = 2,
+    val totalRequiredProtections: Int = 1,
     val isSetupReady: Boolean = false,
     val isProtectionRevokedWarning: Boolean = false,
     val protectionStatus: ProtectionStatus = ProtectionStatus.DISABLED,
@@ -144,6 +146,7 @@ class BlockViewModel @JvmOverloads constructor(
     val uiState: StateFlow<BlockUiState> = _uiState.asStateFlow()
 
     private var countdownJob: Job? = null
+    private var usageRefreshJob: Job? = null
 
     internal var accessibilityChecker: ((Context) -> Boolean)? = null
     internal var overlayChecker: ((Context) -> Boolean)? = null
@@ -152,7 +155,7 @@ class BlockViewModel @JvmOverloads constructor(
     internal var notificationPermissionChecker: ((Context) -> Boolean)? = null
 
     init {
-        Log.i(TAG, "BlockViewModel initialized")
+        if (BuildConfig.DEBUG) Log.i(TAG, "BlockViewModel initialized")
         val initialValidation = revalidateDraftPackagesInternal()
         _uiState.update {
             it.copy(
@@ -178,7 +181,7 @@ class BlockViewModel @JvmOverloads constructor(
             "$pkg (${appRepository.formatIneligibilityReason(reason)})"
         }
         val notice = "Removed unavailable or protected app(s) from saved selection: $removedSummary"
-        Log.w(TAG, notice)
+        if (BuildConfig.DEBUG) Log.w(TAG, notice)
         return validation.validPackages to notice
     }
 
@@ -201,20 +204,17 @@ class BlockViewModel @JvmOverloads constructor(
         val isIgnoringBattery = batteryExemptionChecker?.invoke(context)
             ?: (powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true)
         val isBatteryReviewed = preferences.isBatteryProtectionReviewed()
+        val isBlockingPaused = preferences.isBlockingPaused()
 
-        var completedCount = 0
-        if (isAccessEnabled) completedCount++
-        if (isOverlayGranted) completedCount++
-
-        val totalRequired = 2
-        val isSetupReady = isAccessEnabled && isOverlayGranted
+        val completedCount = if (isAccessEnabled) 1 else 0
+        val totalRequired = 1
+        val isSetupReady = isAccessEnabled
         val isInitialSetupDone = preferences.isInitialSetupCompleted()
-        val hasRevokedProtection = isInitialSetupDone && (!isAccessEnabled || !isOverlayGranted)
+        val hasRevokedProtection = isInitialSetupDone && !isAccessEnabled
 
         val session = sessionManager.reconcileSessionState()
         val primaryPackage = session.primaryPackage ?: session.blockedPackages.sorted().firstOrNull() ?: ""
         val primaryAppLabel = session.primaryAppLabel ?: primaryPackage
-        val isUninstallGuard = session.status == SessionStatus.ACTIVE && session.strictMode
 
         val (revalidatedSelection, draftRemovalNotice) = if (
             session.status == SessionStatus.ACTIVE && session.strictMode && !session.isExpired
@@ -230,7 +230,6 @@ class BlockViewModel @JvmOverloads constructor(
         val limits = appLimitsManager.getAllLimits()
         val schedules = scheduleManager.getSchedules()
         val pendingPrompt = scheduleManager.getPendingPrompt()
-        val dashboard = usageStatsRepository.getTodayDashboard()
 
         _uiState.update { current ->
             val nextScreen = when {
@@ -242,31 +241,17 @@ class BlockViewModel @JvmOverloads constructor(
                 else -> current.currentScreen
             }
 
-            val protectionStatus = when {
-                isOverlayGranted -> ProtectionStatus.ACTIVE
-                session.status == SessionStatus.ACTIVE && session.strictMode && !isOverlayGranted -> ProtectionStatus.DISABLED
-                current.strictMode && !isOverlayGranted -> ProtectionStatus.REQUIRED
-                else -> ProtectionStatus.DISABLED
-            }
+            val protectionStatus = if (isOverlayGranted) ProtectionStatus.ACTIVE else ProtectionStatus.DISABLED
 
             val clearedPreviousWarning = current.errorMessage?.takeUnless {
                 it.startsWith("Protection Warning:") ||
                     it.startsWith("Protection Compromised:") ||
                     it.startsWith("Enable Accessibility Service") ||
                     it.startsWith("Enable Display over other apps") ||
-                    (isAccessEnabled && it.startsWith("Accessibility Service is required")) ||
-                    (isOverlayGranted && it.startsWith("Display over other apps permission is required"))
+                    (isAccessEnabled && it.startsWith("Accessibility Service is required"))
             }
             val warningMsg = if (hasRevokedProtection) {
-                if (!isAccessEnabled && !isOverlayGranted) {
-                    "Protection Warning: Accessibility Service and Display over other apps permissions were revoked. Please restore them to continue."
-                } else if (!isAccessEnabled) {
-                    "Protection Warning: Accessibility Service was revoked. Please re-enable it to identify active apps and windows."
-                } else {
-                    "Protection Warning: Display over other apps permission was revoked. Please re-enable it to block split-screen and floating windows."
-                }
-            } else if (session.status == SessionStatus.ACTIVE && session.strictMode && !isOverlayGranted) {
-                "Protection Compromised: Display over other apps permission was revoked. Re-enable to prevent window bypasses."
+                "Protection Warning: Accessibility Service was revoked. Please re-enable it to identify active apps and resume blocking."
             } else {
                 draftRemovalNotice ?: clearedPreviousWarning
             }
@@ -280,12 +265,13 @@ class BlockViewModel @JvmOverloads constructor(
 
             current.copy(
                 isAccessibilityEnabled = isAccessEnabled,
-                isUninstallGuardActive = isUninstallGuard,
+                isUninstallGuardActive = false,
                 isOverlayPermissionGranted = isOverlayGranted,
                 isBatteryOptimizationIgnored = isIgnoringBattery,
                 isBatterySettingsReviewed = isBatteryReviewed,
                 isBatteryProtectionConfigured = isIgnoringBattery,
                 isInitialSetupCompleted = isInitialSetupDone,
+                isBlockingPaused = isBlockingPaused,
                 requiredProtectionsCompleted = completedCount,
                 totalRequiredProtections = totalRequired,
                 isSetupReady = isSetupReady,
@@ -308,17 +294,28 @@ class BlockViewModel @JvmOverloads constructor(
                 sessionHistory = history,
                 latestSummary = latestSummary,
                 dailyGoalProgress = goalProgress,
-                screenTimeDashboard = dashboard,
                 appDailyLimits = limits,
                 focusSchedules = schedules,
                 pendingSchedulePrompt = pendingPrompt
             )
         }
 
+        refreshUsageDashboardAsync()
+
         if (session.status == SessionStatus.ACTIVE && !session.isExpired) {
             startCountdownLoop()
         } else {
             countdownJob?.cancel()
+        }
+    }
+
+    private fun refreshUsageDashboardAsync() {
+        usageRefreshJob?.cancel()
+        usageRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            val dashboard = usageStatsRepository.getTodayDashboard()
+            _uiState.update { current ->
+                current.copy(screenTimeDashboard = dashboard)
+            }
         }
     }
 
@@ -502,14 +499,34 @@ class BlockViewModel @JvmOverloads constructor(
             return
         }
 
-        val isOverlay = Settings.canDrawOverlays(getApplication())
+        val context = getApplication<Application>()
+        val isOverlay = overlayChecker?.invoke(context)
+            ?: Settings.canDrawOverlays(context)
         _uiState.update {
             it.copy(
                 strictMode = enabled,
-                showOverlayPermissionPrompt = enabled && !isOverlay,
-                protectionStatus = if (enabled && !isOverlay) ProtectionStatus.REQUIRED else if (isOverlay) ProtectionStatus.ACTIVE else ProtectionStatus.DISABLED
+                showOverlayPermissionPrompt = false,
+                protectionStatus = if (isOverlay) ProtectionStatus.ACTIVE else ProtectionStatus.DISABLED
             )
         }
+    }
+
+    fun toggleBlockingPaused(paused: Boolean) {
+        val currentSession = sessionManager.reconcileSessionState()
+        if (paused && currentSession.isBlockingActiveAt() && currentSession.strictMode) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Strict Mode locks in-app blocking controls until the session finishes. You can disable Accessibility Service directly in Android Settings."
+                )
+            }
+            return
+        }
+        preferences.setBlockingPaused(paused)
+        if (paused && currentSession.status == SessionStatus.ACTIVE && !currentSession.isPaused && !currentSession.strictMode) {
+            sessionManager.pauseSession()
+        }
+        FocusSessionManager.notifyWindowReconcile()
+        refreshState()
     }
 
     fun getOverlayPermissionIntent(): Intent {
@@ -538,22 +555,20 @@ class BlockViewModel @JvmOverloads constructor(
         val context = getApplication<Application>()
         val isAccess = accessibilityChecker?.invoke(context)
             ?: AccessibilityServiceHelper.isAccessibilityServiceEnabled(context)
-        val isOverlay = overlayChecker?.invoke(context)
-            ?: Settings.canDrawOverlays(context)
 
-        if (!isAccess || (strict && !isOverlay)) {
+        if (!isAccess) {
             _uiState.update {
                 it.copy(
                     currentScreen = AppScreen.SETUP,
                     isProtectionRevokedWarning = true,
-                    errorMessage = if (!isAccess) {
-                        "Accessibility Service is required to enforce focus blocks. Please enable it in Settings."
-                    } else {
-                        "Display over other apps permission is required for Strict Mode to block split-screen and floating windows. Please enable it in Settings."
-                    }
+                    errorMessage = "Accessibility Service is required to enforce focus blocks. Please enable it in Settings."
                 )
             }
             return
+        }
+
+        if (preferences.isBlockingPaused()) {
+            preferences.setBlockingPaused(false)
         }
 
         val result = sessionManager.startSession(
@@ -742,25 +757,21 @@ class BlockViewModel @JvmOverloads constructor(
     }
 
     fun startPendingSchedule(scheduleId: String) {
-        val pending = scheduleManager.getPendingPrompt()?.takeIf { it.scheduleId == scheduleId }
         val context = getApplication<Application>()
         val isAccess = accessibilityChecker?.invoke(context)
             ?: AccessibilityServiceHelper.isAccessibilityServiceEnabled(context)
-        val isOverlay = overlayChecker?.invoke(context)
-            ?: Settings.canDrawOverlays(context)
-        if (!isAccess || (pending?.strictMode == true && !isOverlay)) {
+        if (!isAccess) {
             _uiState.update {
                 it.copy(
                     currentScreen = AppScreen.SETUP,
                     isProtectionRevokedWarning = true,
-                    errorMessage = if (!isAccess) {
-                        "Enable Accessibility Service before starting scheduled focus sessions."
-                    } else {
-                        "Enable Display over other apps before starting a Strict Mode schedule."
-                    }
+                    errorMessage = "Enable Accessibility Service before starting scheduled focus sessions."
                 )
             }
             return
+        }
+        if (preferences.isBlockingPaused()) {
+            preferences.setBlockingPaused(false)
         }
         val res = scheduleManager.startPendingSchedule(scheduleId)
         when (res) {

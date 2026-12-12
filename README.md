@@ -1,157 +1,102 @@
 # Zunesha
 
-A consumer-focused, 100% on-device Android distraction blocker built with Kotlin and Jetpack Compose to restrict access to distracting applications during timed focus sessions.
+A privacy-first, 100% on-device Android focus and digital-wellbeing application built with Kotlin and Jetpack Compose to restrict access to selected distracting apps during timed focus sessions and daily app limits.
 
 ---
 
 ## 1. Overview
 
-**Zunesha** helps users reduce digital distractions during work, study, or focus blocks without requiring root access, Device Administrator/Device Owner provisioning, or VPN network tunneling. It pairs an Android `AccessibilityService` with `SYSTEM_ALERT_WINDOW` overlays and wall-clock session persistence (`endTimeMillis`) to block selected apps cleanly.
+**Zunesha** helps users reduce digital distractions during work, study, or focus blocks without requiring root access, Device Administrator/Device Owner provisioning, VPN tunneling, user accounts, or internet connectivity. It uses a minimized Android `AccessibilityService` (`typeWindowStateChanged` only, `canRetrieveWindowContent="false"`) together with wall-clock session persistence (`endTimeMillis`) and an optional window overlay (`SYSTEM_ALERT_WINDOW`) to block selected distracting apps cleanly.
 
-> **Current Package Identity:** `com.example.appblock` (namespace `com.example`). Production package/branding migration is deferred to a separate release decision.
+> **Current Package Identity:** `com.example.appblock` (namespace `com.example`). Production package ID migration and release signing/R8 configuration are tracked separately before Google Play publication.
 
 ---
 
 ## 2. Key Features
 
-- **Unified Safe App Selection**: Select launchable user applications and updated user-facing system apps (e.g., Chrome, YouTube, Maps) while automatically safeguarding Zunesha itself, the active default launcher, critical system components (Settings, System UI, Phone, Emergency, Package Installer), and non-blockable system apps across the UI, `FocusSessionManager`, `AppLimitsManager`, and `ScheduleManager`.
+- **Unified Safe App Selection & UPI/Banking Protection**: Select launchable user applications and updated user-facing system apps (e.g., Chrome, YouTube, Maps) while automatically excluding Zunesha itself, the active default launcher, critical system components (Settings, System UI, Phone, Dialer, Contacts, SMS/OTP Messaging, Emergency, Package Installer), and protected UPI, banking, payment, wallet, 2FA authenticator, password manager, and government ID packages across the UI, `FocusSessionManager`, `AppLimitsManager`, `ScheduleManager`, and `AppBlockAccessibilityService`.
 - **Flexible Focus Modes, Pause/Resume & Breaks**:
-  - **Countdown & Stopwatch Modes**: Run timed focus blocks (presets **1 min (Test)**, **5 min**, **15 min**, **25 min (Pomodoro)**, **60 min (Deep Work)**) or open-ended **Stopwatch** focus sessions.
-  - **Pause/Resume & Configurable Breaks**: Standard Mode sessions support pausing and taking configurable or manual breaks; selected apps are **unblocked during pauses and breaks** while focus, paused, and break durations are tracked separately in saved session state.
-- **Strict Mode Enforcement**: Rejects early session cancellation, pausing, manual break skipping/overrides, blocked-app edits, duration edits, and replacement sessions while active (`StrictModeController`).
-- **Task-Isolated Foreground & Multi-Window Interception**: `AppBlockAccessibilityService` launches `BlockScreenActivity` (`singleTask` with isolated `taskAffinity=""`, debounced at 500 ms, and synchronized across reused launches via `launchGeneration`) for fullscreen launches and places touch-consuming `TYPE_APPLICATION_OVERLAY` overlays (`BlockOverlayController`) over split-screen or floating windows. Active Focus Sessions take strict precedence over daily-limit emergency unlocks.
-- **Strict Mode Uninstall Guard**: `UninstallGuardController` intercepts system package-installer/launcher uninstall dialogs and recognized Settings "App info" screens targeting Zunesha during Strict Mode using an opaque protective overlay with a pinned **Return to Home Screen** action. *(See [Limitations](#7-privacy-security--known-limitations) — this uses public Accessibility/overlay APIs rather than Device Administrator policies.)*
-- **Focus History, Summaries, Notes/Tags & Daily Goals**: Persist finished, cancelled, and interrupted sessions (`SessionHistoryEntry`), edit optional session notes and tags, inspect breakdowns of focus vs. paused vs. break time, and configure a local daily focus target (`DailyGoalConfig`).
+  - **Countdown & Stopwatch Modes**: Run timed focus blocks (presets **1 min**, **5 min**, **15 min**, **25 min**, **60 min**) or open-ended **Stopwatch** focus sessions.
+  - **Pause/Resume & Configurable Breaks**: Standard Mode sessions support pausing and taking configurable or manual breaks; selected apps are **unblocked during pauses and breaks** while focus, paused, and break durations are tracked separately.
+- **In-App Strict Mode Lock**: Rejects early in-app cancellation, pausing, manual break skipping/overrides, blocked-app edits, duration edits, and replacement sessions while active (`StrictModeController`). Android Settings, Accessibility Settings, App Info, and uninstall dialogs are **never intercepted**, preserving full user device control.
+- **Quick Blocking Pause & Permission Controls**: Top-bar security shortcut opens **Blocking & Permissions** with a one-tap **Pause Zunesha Blocking** switch (for standard sessions and daily limits) and a direct shortcut to **Android Accessibility Settings**.
+- **Task-Isolated Foreground & Optional Multi-Window Blocking**: `AppBlockAccessibilityService` launches `BlockScreenActivity` (`singleTask`, isolated `taskAffinity=""`, 500 ms debounce) for fullscreen launches and optionally places `BlockOverlayController` overlays (API 24+ safe: `TYPE_APPLICATION_OVERLAY` on API 26+, `TYPE_PHONE` fallback on API 24–25) over split-screen or floating windows when the user opts into Display over other apps.
+- **Focus History, Summaries, Notes/Tags & Daily Goals**: Persist finished, cancelled, and interrupted sessions (`SessionHistoryEntry`), edit optional session notes and tags, inspect focus vs. paused vs. break breakdowns, and track a local daily focus target (`DailyGoalConfig`).
 - **On-Device Screen Time, Per-App Daily Limits & Local Focus Schedules**:
-  - **Screen Time & Daily Limits**: Explicit Usage Access permission opt-in and local disclosure powering today's on-device `UsageStatsManager` screen-time view (`UsageStatsRepository`), per-app daily time limits (`AppLimitsManager`), reminder notifications, and configurable daily Emergency Access unlocks (automatically reset at local midnight / timezone changes).
+  - **Screen Time & Daily Limits**: Opt-in Usage Access powering today's on-device `UsageStatsManager` view (`UsageStatsRepository` with short-TTL caching), per-app daily limits (`AppLimitsManager`), reminder notifications using a dedicated monochrome status-bar icon (`ic_stat_zunesha`), and configurable daily Emergency Access unlocks.
   - **Local Schedules**: Recurring weekday/time focus schedules (`ScheduleManager`, `ScheduleReceiver`) with Android 10+ background-activity-launch-safe Start/Skip notifications (`ZuneshaNotificationHelper`).
-- **Resilient Wall-Clock Timing**: Uses `FocusSession.endTimeMillis` (or elapsed stopwatch segments) and a unique `sessionId` in private `SharedPreferences` (`app_block_prefs`) as the authoritative source of truth, backed by Android 12+ `AlarmManager` (`setExactAndAllowWhileIdle` with `setAndAllowWhileIdle` fallback) and `BOOT_COMPLETED` / time / timezone / package-replace reconciliation (`BootReceiver`).
+- **Resilient Wall-Clock Timing**: Uses `FocusSession.endTimeMillis` (or elapsed stopwatch segments) and a unique `sessionId` in private `SharedPreferences` (`app_block_prefs`) backed by Android `AlarmManager` (`setExactAndAllowWhileIdle` with `setAndAllowWhileIdle` fallback) and `BOOT_COMPLETED` / time / timezone / package-replace reconciliation (`BootReceiver`).
 
 ---
 
 ## 3. Technology Stack & Architecture
 
-- **Language & UI**: Kotlin `2.2.10`, Jetpack Compose (BOM `2024.09.00`), Material 3 (M3), Coroutines/StateFlow.
+- **Language & UI**: Kotlin `2.3.10`, Jetpack Compose (BOM `2026.02.01`), Material 3 (M3), Coroutines/StateFlow.
 - **Build System**: Gradle `9.3.1` (wrapper included), AGP `9.1.1`, `compileSdk = 36` (minor API 1), `targetSdk = 36`, `minSdk = 24`.
-- **Architecture**: Single-module (`:app`) layered structure:
-  - `MainActivity` + `AppBlockApp` (screens: `SETUP`, `SELECT_APPS`, `SESSION_SETUP`, `ACTIVE_SESSION`, `SESSION_COMPLETE`, `HISTORY`, `SCREEN_TIME`, `SCHEDULES`, with a 4-tab bottom bar) + `FocusHistoryGoalsUi` + `LimitsAndSchedulesUi` + `BlockViewModel`
-  - `BlockScreenActivity` (`singleTask`, isolated `taskAffinity=""`, observable `BlockedAppDetails`, auto-updates on completion and subsequent sessions via `launchGeneration`)
+- **Architecture**: Single-module (`:app`) MVVM / layered structure:
+  - `MainActivity` + `AppBlockApp` + `SetupOnboardingUi` + `ActiveSessionUi` + `FocusHistoryGoalsUi` + `LimitsAndSchedulesUi` + `BlockViewModel`
+  - `BlockScreenActivity` (`singleTask`, isolated `taskAffinity=""`)
   - `FocusSessionManager` + `StrictModeController` + `AppLimitsManager` + `ScheduleManager`
   - `AppRepository` + `UsageStatsRepository` + `FocusJsonCodec` + `BlockPreferences` (`SharedPreferences.MODE_PRIVATE`)
-  - `AppBlockAccessibilityService` + `BlockOverlayController` + `UninstallGuardController`
+  - `AppBlockAccessibilityService` + `BlockOverlayController` + `UninstallGuardController` (retired non-intercepting stub)
   - `TimerManager` + `ZuneshaNotificationHelper` + `BlockExpirationReceiver` + `ScheduleReceiver` + `BootReceiver`
 
 ---
 
-## 4. Required Permissions & Setup Model
+## 4. Permissions & Setup Model
 
-Initial setup requires **2 mandatory permissions** (`2 of 2`):
+Initial setup requires **1 mandatory permission** (`1 of 1`):
 
 | Permission | Protection Level | Purpose |
 |---|---|---|
-| `BIND_ACCESSIBILITY_SERVICE` | Signature / System | Required to detect active app windows, uninstall dialogs, and Zunesha's App Info screen. |
-| `SYSTEM_ALERT_WINDOW` | Special App Access | Required to display blocking overlays over split-screen/floating windows and the Strict Mode Uninstall Guard. |
+| `BIND_ACCESSIBILITY_SERVICE` | Signature / System | Required to detect the active foreground app package name during focus sessions and daily app limits (`typeWindowStateChanged` only, `canRetrieveWindowContent="false"`). |
 
 Additional optional / feature-gated manifest permissions:
 
 | Permission | Protection Level | Purpose |
 |---|---|---|
-| `PACKAGE_USAGE_STATS` | Special App Access | Optional; enables on-device `UsageStatsManager` screen-time reporting and per-app daily limits (`Screen Time & Limits`). |
+| `SYSTEM_ALERT_WINDOW` | Special App Access | Optional; covers blocked apps in split-screen or floating windows. Core fullscreen blocking and Strict Mode work without it. |
+| `PACKAGE_USAGE_STATS` | Special App Access | Optional; enables on-device `UsageStatsManager` screen-time reporting and per-app daily limits. |
 | `POST_NOTIFICATIONS` | Runtime (API 33+) | Optional; delivers local focus-schedule Start/Skip prompts and daily app-limit reminders. |
 | `QUERY_ALL_PACKAGES` | Broad / Normal | Discovers installed launchable apps for selection and safety validation. |
-| `SCHEDULE_EXACT_ALARM` | Special App Access (API 31+) | Optional high-precision timer/schedule wakeup; gracefully falls back to inexact alarms when denied or restricted by default on API 33+. |
+| `SCHEDULE_EXACT_ALARM` | Special App Access (API 31+) | Optional high-precision timer/schedule wakeup; gracefully falls back to inexact alarms when denied. |
 | `RECEIVE_BOOT_COMPLETED` | Normal | Reconciles active/expired sessions, daily limits, and schedules after device reboot. |
 
-**Background Protection (Recommended / Separate from Required Readiness):** The setup checklist includes an optional recommendation card for battery-optimization exemption, displaying the OS exemption state separately from whether the user opened Settings.
+**Background Protection (Optional):** The setup screen includes an optional card for battery-optimization exemption so aggressive OEM power managers do not interrupt focus timers.
 
 ---
 
-## 5. Project Structure
-
-```text
-app/src/main/java/com/example/
-├── MainActivity.kt                                  # Launcher Activity, notification prompt & action routing
-├── ui/theme/                                        # Material 3 color, typography, theme
-└── appblock/
-    ├── data/
-    │   ├── AppRepository.kt                         # Launchable app discovery & unified eligibility policy
-    │   ├── BlockPreferences.kt                      # Synchronized SharedPreferences & JSON persistence
-    │   ├── FocusJsonCodec.kt                        # History, goals, limits & schedule serialization + date keys
-    │   └── UsageStatsRepository.kt                  # On-device UsageStatsManager event aggregation
-    ├── domain/
-    │   ├── AppLimitsManager.kt                      # Daily limits, reminders, emergency access & midnight reset
-    │   ├── FocusSessionManager.kt                   # Session lifecycle, pause/stopwatch/breaks, history & goals
-    │   ├── ScheduleManager.kt                       # Local recurring focus schedules & start/skip handling
-    │   └── StrictModeController.kt                  # Strict Mode invariant checks
-    ├── guard/
-    │   └── UninstallGuardController.kt              # Strict Mode uninstall & bounded App Info guard
-    ├── model/
-    │   ├── FocusModels.kt                           # History, daily goals, usage summaries, limits & schedules
-    │   ├── FocusSession.kt                          # Authoritative session model (sessionId, mode, phase, endTimeMillis)
-    │   ├── InstalledApp.kt                          # App list item model
-    │   └── LockState.kt                             # Legacy compatibility model
-    ├── overlay/
-    │   └── BlockOverlayController.kt                # Multi-window/split-screen touch-blocking overlay
-    ├── receiver/
-    │   ├── BlockExpirationReceiver.kt               # Session-verified AlarmManager expiration handler
-    │   ├── BootReceiver.kt                          # Boot, time/timezone, date & package-replace reconciliation
-    │   └── ScheduleReceiver.kt                      # Scheduled reminder triggers & notification skip actions
-    ├── service/
-    │   ├── AccessibilityServiceHelper.kt            # Accessibility status & settings intent helper
-    │   └── AppBlockAccessibilityService.kt          # Foreground/multi-window detection & Focus > Limit precedence
-    ├── timer/
-    │   ├── TimerManager.kt                          # Exact/inexact AlarmManager scheduler for sessions & schedules
-    │   └── ZuneshaNotificationHelper.kt             # Local notification channels & BAL-safe intents
-    └── ui/
-        ├── AppBlockApp.kt                           # Compose navigation, bottom tabs & core session UI
-        ├── BlockScreenActivity.kt                   # Task-isolated fullscreen blocking Activity
-        ├── BlockViewModel.kt                        # StateFlow UI state, refresh & limit/schedule actions
-        ├── FocusHistoryGoalsUi.kt                   # History list, session summaries & daily goal UI
-        └── LimitsAndSchedulesUi.kt                  # Screen Time dashboard, app limit editor & Schedules UI
-```
-
----
-
-## 6. Building, Signing & Testing
-
-### Prerequisites
-- Android Studio (with bundled JetBrains Runtime / **JDK 25** for the Gradle daemon toolchain; Java 11 bytecode compatibility target).
-- Android SDK 36 (minor API 1) and Build Tools (`local.properties` pointing to your SDK).
-- **Windows Android CLI note**: Windows Application Control may block `zip.dll` in the `android` CLI's embedded JRE; set `JAVA_HOME` to Android Studio's JBR (`C:\Program Files\Android\Android Studio\jbr`) when running Gradle or `android sdk` commands.
+## 5. Building, Signing & Testing
 
 ### Build & Test Commands (via Gradle Wrapper)
 ```bash
 # Compile debug APK
 ./gradlew :app:assembleDebug
 
-# Run all unit, Robolectric, Compose UI, and Roborazzi screenshot tests
-./gradlew :app:testDebugUnitTest
-```
-On Windows PowerShell:
-```powershell
-.\gradlew.bat :app:assembleDebug
-.\gradlew.bat :app:testDebugUnitTest
+# Run all JVM / Robolectric / Compose UI tests
+./gradlew :app:testDebugUnitTest --rerun-tasks
+
+# Run Android Lint
+./gradlew :app:lint
 ```
 
-### Signing Prerequisites
-- **Debug**: Configured to use `${rootDir}/debug.keystore` (excluded from Git; generate locally with `keytool` if absent).
+### Signing Notes for Fresh Clones
+- **Debug**: `app/build.gradle.kts` currently configures `debugConfig` pointing to `${rootDir}/debug.keystore` (excluded from Git via `.gitignore`). On a fresh local clone outside AI Studio, either generate a local debug keystore with `keytool` or switch `buildTypes.debug` to Android's default debug keystore (or fall back when `debug.keystore` is absent).
 - **Release**: Configured via environment variables (`KEYSTORE_PATH` defaulting to `${rootDir}/my-upload-key.jks`, `STORE_PASSWORD`, `KEY_PASSWORD`, alias `upload`). Never commit `.jks`, `.keystore`, or `.env` files.
 
 ---
 
-## 7. Privacy, Security & Known Limitations
+## 6. Privacy, Security, UPI/Banking Safety & Known Limitations
 
 - **Zero Network Access**: `INTERNET` permission is not declared or merged in the final APK. All blocking, usage aggregation, schedules, history storage, and timers run 100% locally on-device.
-- **Bounded Accessibility Scope**: `AppBlockAccessibilityService` reads `window.root.packageName` and `window.title`. During Strict Mode only, if a `KNOWN_SETTINGS_PACKAGES` window displays a recognized App Info title (never `"All apps"` or general Settings), `UninstallGuardController` checks `entity_header_title` or at most the top 3 non-editable header labels via bounded pre-order traversal (<= 32 nodes) to determine whether the App Info page belongs to Zunesha. Passwords, `EditText` fields, messages, and notifications are never inspected. `isAccessibilityTool` is not declared (`false` by default).
-- **On-Device Usage Stats Limitations**: Screen-time totals and daily app limits rely on Android's `UsageStatsManager` (`queryEvents`), which reflects OS-reported foreground event accounting and may differ slightly from OEM Digital Wellbeing totals across multi-window states, split-second transitions, or clock adjustments.
-- **Background Launch & Alarm Restrictions**: Because Android 10+ restricts background activity starts and Android 13+/14+ restricts `SCHEDULE_EXACT_ALARM` by default for non-exempt apps, scheduled focus rules post local **Start Now / Skip Today** notifications (`ZuneshaNotificationHelper`) and gracefully fall back to inexact alarms when exact alarms are denied.
-- **Backup Exclusion**: `backup_rules.xml` and `data_extraction_rules.xml` exclude `app_block_prefs.xml` from legacy backup, Android 12+ cloud backup, and device-to-device transfer so active focus locks are not restored onto other devices.
-- **Known Limitations**:
-  - **No Device Administrator / Device Owner**: Uninstall protection uses an overlay over detected uninstall dialogs and recognized App Info screens. On Android versions or OEM locales whose Settings "App info" window title is unrecognized and lacks `entity_header_title`, or if scrolled past the top header on Compose Settings, **Force stop** access on App Info may not be guarded until the system uninstall dialog opens.
-  - **OEM Battery Restrictions**: Aggressive OEM power managers (e.g., Vivo, Xiaomi, Oppo) can kill background services or delay alarms unless battery optimization is disabled by the user; wall-clock timing still reconciles whenever the app, receiver, or AccessibilityService runs.
+- **Minimal Accessibility Scope**: `accessibility_service_config.xml` sets `accessibilityEventTypes="typeWindowStateChanged"`, `canRetrieveWindowContent="false"`, and `accessibilityFlags="flagDefault"`. Zunesha cannot read screen text, passwords, OTPs, messages, or notifications.
+- **No Settings or Uninstall Interception**: Android Settings, Accessibility Settings, App Info, and system uninstall confirmation flows are never intercepted or overlaid.
+- **UPI / Banking Compatibility & Honest OS-Level Caveat**: Zunesha excludes major UPI, banking, payment, wallet, 2FA, and SMS/OTP apps from selection and runtime blocking. However, some Indian banking and UPI apps run OS-level RASP/anti-fraud checks that warn or restrict operation whenever **any** third-party Accessibility Service is enabled on the device — even if that service never reads window content or targets the banking app. Users can pause blocking in-app or disable Zunesha's Accessibility Service directly via Android Accessibility Settings at any time. Real-device testing on target Indian banking/UPI apps is still required before Play Store release.
+- **Battery Efficiency**: Daily-limit periodic rechecks run only when at least one daily limit is configured, blocking is not paused, and the device screen is interactive (`ACTION_SCREEN_OFF` cancels polling immediately).
+- **Backup Exclusion**: `backup_rules.xml` and `data_extraction_rules.xml` exclude `app_block_prefs.xml` from cloud backup and device transfer.
 
 ---
 
-## 8. License
+## 7. License
 
 Zunesha is licensed under the [MIT License](LICENSE). See [LICENSE](LICENSE) for the full license text.

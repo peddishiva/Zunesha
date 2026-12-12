@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
+import com.example.BuildConfig
 import com.example.appblock.model.AppUsageSummary
 import com.example.appblock.model.ScreenTimeDashboardState
 import java.util.TimeZone
@@ -31,7 +32,9 @@ class AndroidUsageEventsReader(private val context: Context) : UsageEventsReader
         val usageEvents = try {
             usm.queryEvents(startTimeMillis, endTimeMillis)
         } catch (e: Exception) {
-            Log.w("UsageStatsRepository", "Failed querying UsageStatsManager events: ${e.message}")
+            if (BuildConfig.DEBUG) {
+                Log.w("UsageStatsRepository", "Failed querying UsageStatsManager events: ${e.message}")
+            }
             return emptyList()
         } ?: return emptyList()
 
@@ -54,8 +57,7 @@ class AndroidUsageEventsReader(private val context: Context) : UsageEventsReader
 
 /**
  * Computes approximate local daily foreground screen time using [UsageStatsManager.queryEvents].
- * Accurately handles denied/revoked Usage Access permissions, empty data, multi-window overlaps,
- * shutdown events, and timezone/day boundaries without asserting exact Digital Wellbeing parity.
+ * Uses a short-TTL in-memory snapshot cache to avoid redundant binder queries during frequent checks.
  */
 class UsageStatsRepository(
     private val context: Context,
@@ -67,12 +69,64 @@ class UsageStatsRepository(
 ) {
     companion object {
         private const val TAG = "UsageStatsRepository"
-        const val EVENT_MOVE_TO_FOREGROUND = 1 // UsageEvents.Event.MOVE_TO_FOREGROUND / ACTIVITY_RESUMED
-        const val EVENT_MOVE_TO_BACKGROUND = 2 // UsageEvents.Event.MOVE_TO_BACKGROUND / ACTIVITY_PAUSED
-        const val EVENT_ACTIVITY_STOPPED = 23  // UsageEvents.Event.ACTIVITY_STOPPED (API 29+)
-        const val EVENT_DEVICE_SHUTDOWN = 26   // UsageEvents.Event.DEVICE_SHUTDOWN (API 29+)
-        const val EVENT_DEVICE_STARTUP = 27    // UsageEvents.Event.DEVICE_STARTUP (API 29+)
+        const val EVENT_MOVE_TO_FOREGROUND = 1
+        const val EVENT_MOVE_TO_BACKGROUND = 2
+        const val EVENT_ACTIVITY_STOPPED = 23
+        const val EVENT_DEVICE_SHUTDOWN = 26
+        const val EVENT_DEVICE_STARTUP = 27
         private const val MAX_UNCLOSED_FOREGROUND_SPAN_MS = 12 * 60 * 60 * 1000L
+        internal const val DEFAULT_CACHE_TTL_MS = 5_000L
+    }
+
+    private data class CachedUsageSnapshot(
+        val dayStartMillis: Long,
+        val queriedAtMillis: Long,
+        val rawEvents: List<RawUsageEvent>,
+        val durations: Map<String, Long>
+    )
+
+    private val cacheLock = Any()
+    private var cachedSnapshot: CachedUsageSnapshot? = null
+    internal var cacheTtlMs: Long = if (usageEventsReader is AndroidUsageEventsReader) DEFAULT_CACHE_TTL_MS else 0L
+
+    fun invalidateCache() {
+        synchronized(cacheLock) {
+            cachedSnapshot = null
+        }
+    }
+
+    private fun readOrGetCachedSnapshot(dayStartMillis: Long, nowMillis: Long): CachedUsageSnapshot? {
+        val ttl = cacheTtlMs
+        if (ttl > 0L) {
+            synchronized(cacheLock) {
+                val existing = cachedSnapshot
+                if (existing != null &&
+                    existing.dayStartMillis == dayStartMillis &&
+                    nowMillis >= existing.queriedAtMillis &&
+                    (nowMillis - existing.queriedAtMillis) < ttl
+                ) {
+                    return existing
+                }
+            }
+        }
+        val rawEvents = usageEventsReader.readEvents(dayStartMillis, nowMillis)
+        val durations = aggregateForegroundDurations(
+            events = rawEvents,
+            windowStartMillis = dayStartMillis,
+            windowEndMillis = nowMillis
+        )
+        val snapshot = CachedUsageSnapshot(
+            dayStartMillis = dayStartMillis,
+            queriedAtMillis = nowMillis,
+            rawEvents = rawEvents,
+            durations = durations
+        )
+        if (ttl > 0L) {
+            synchronized(cacheLock) {
+                cachedSnapshot = snapshot
+            }
+        }
+        return snapshot
     }
 
     fun hasUsageAccess(): Boolean {
@@ -93,9 +147,6 @@ class UsageStatsRepository(
         }
     }
 
-    /**
-     * Builds the screen-time dashboard for "today" in the device's current local timezone.
-     */
     fun getTodayDashboard(
         nowMillis: Long = clockProvider(),
         excludeOwnApp: Boolean = false
@@ -114,10 +165,12 @@ class UsageStatsRepository(
         }
 
         val dayStartMillis = FocusJsonCodec.startOfDayMillis(nowMillis, tz)
-        val rawEvents = try {
-            usageEventsReader.readEvents(dayStartMillis, nowMillis)
+        val snapshot = try {
+            readOrGetCachedSnapshot(dayStartMillis, nowMillis)
         } catch (e: Exception) {
-            Log.w(TAG, "Error loading usage events: ${e.message}", e)
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Error loading usage events: ${e.message}", e)
+            }
             return ScreenTimeDashboardState(
                 hasUsageAccess = true,
                 totalScreenTimeMillis = 0L,
@@ -126,13 +179,17 @@ class UsageStatsRepository(
                 lastUpdatedMillis = nowMillis,
                 missingDataReason = "Android usage statistics are temporarily unavailable."
             )
-        }
-
-        val perAppDurations = aggregateForegroundDurations(
-            events = rawEvents,
-            windowStartMillis = dayStartMillis,
-            windowEndMillis = nowMillis
+        } ?: return ScreenTimeDashboardState(
+            hasUsageAccess = true,
+            totalScreenTimeMillis = 0L,
+            appUsages = emptyList(),
+            dateKey = dateKey,
+            lastUpdatedMillis = nowMillis,
+            missingDataReason = "Android usage statistics are temporarily unavailable."
         )
+
+        val rawEvents = snapshot.rawEvents
+        val perAppDurations = snapshot.durations
 
         val lastUsedByPkg = mutableMapOf<String, Long>()
         for (ev in rawEvents) {
@@ -177,9 +234,6 @@ class UsageStatsRepository(
         )
     }
 
-    /**
-     * Returns approximate milliseconds spent today in [packageName], or 0L if permission denied or empty.
-     */
     fun getTodayUsageForPackage(
         packageName: String,
         nowMillis: Long = clockProvider()
@@ -187,16 +241,12 @@ class UsageStatsRepository(
         if (packageName.isBlank() || !hasUsageAccess()) return 0L
         val tz = timeZoneProvider()
         val dayStartMillis = FocusJsonCodec.startOfDayMillis(nowMillis, tz)
-        val rawEvents = try {
-            usageEventsReader.readEvents(dayStartMillis, nowMillis)
+        val snapshot = try {
+            readOrGetCachedSnapshot(dayStartMillis, nowMillis)
         } catch (_: Exception) {
             return 0L
-        }
-        return aggregateForegroundDurations(
-            events = rawEvents,
-            windowStartMillis = dayStartMillis,
-            windowEndMillis = nowMillis
-        )[packageName] ?: 0L
+        } ?: return 0L
+        return snapshot.durations[packageName] ?: 0L
     }
 
     internal fun aggregateForegroundDurations(
@@ -235,13 +285,11 @@ class UsageStatsRepository(
                     openStarts.clear()
                 }
                 EVENT_DEVICE_STARTUP -> {
-                    // Discard any unclosed pre-crash foreground marker rather than crediting powered-off hours.
                     openStarts.clear()
                 }
             }
         }
 
-        // Close currently foregrounded app at windowEndMillis (bounded to prevent anomalous multi-hour spikes).
         openStarts.forEach { (pkg, start) ->
             val span = (windowEndMillis - start).coerceIn(0L, MAX_UNCLOSED_FOREGROUND_SPAN_MS)
             totals[pkg] = (totals[pkg] ?: 0L) + span
@@ -271,7 +319,9 @@ class UsageStatsRepository(
             }
             mode == AppOpsManager.MODE_ALLOWED
         } catch (e: Exception) {
-            Log.w(TAG, "Error checking Usage Access permission: ${e.message}")
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Error checking Usage Access permission: ${e.message}")
+            }
             false
         }
     }

@@ -258,106 +258,50 @@ class AppBlockLogicTest {
     }
 
     // -------------------------------------------------------------
-    // 6. Uninstall Guard & Detection Engine (Strict Mode)
+    // 6. Retired Uninstall Guard — Non-Interference With Settings & Uninstall
     // -------------------------------------------------------------
     @Test
-    fun testUninstallDetection_targetZunesha_triggersDetection() {
+    fun testUninstallDetection_retiredAndNeverInterceptsSystemFlows() {
         val engine = UninstallDetectionEngine(
             targetPackageName = "com.example.appblock",
             targetAppName = "Zunesha"
         )
 
-        // Case 1: Package installer asking to uninstall Zunesha by app label
-        assertTrue(
-            "Package installer dialog for Zunesha must trigger detection",
+        assertFalse(
+            "Package installer dialog for Zunesha must NOT be intercepted (Uninstall Guard retired)",
             engine.isUninstallAttemptForTarget(
                 packageName = "com.google.android.packageinstaller",
                 windowTitle = "Do you want to uninstall Zunesha?"
             )
         )
-
-        // Case 2: Package installer targeting Zunesha by package name
-        assertTrue(
-            "Package installer dialog containing package name must trigger detection",
+        assertFalse(
+            "Package installer dialog with package name must NOT be intercepted",
             engine.isUninstallAttemptForTarget(
                 packageName = "com.android.packageinstaller",
                 windowTitle = "com.example.appblock"
             )
         )
-
-        // Case 3: Settings App Info page for Zunesha
-        assertTrue(
-            "Settings App Info screen for Zunesha must trigger detection",
+        assertFalse(
+            "Settings App Info screen for Zunesha must NOT be intercepted",
             engine.isUninstallAttemptForTarget(
                 packageName = "com.android.settings",
                 windowTitle = "App info - Zunesha"
             )
         )
+        assertFalse(
+            "Localized package installer dialog must NOT be intercepted",
+            engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", "¿Desea desinstalar Zunesha?")
+        )
+        assertFalse(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", null))
+        assertFalse(engine.isUninstallAttemptForTarget("com.android.settings", "Network & internet"))
     }
 
     @Test
-    fun testUninstallDetection_unrelatedApp_doesNotTriggerDetection() {
-        val engine = UninstallDetectionEngine(
-            targetPackageName = "com.example.appblock",
-            targetAppName = "Zunesha"
-        )
-
-        // Case 1: Uninstall dialog for another app (e.g. Instagram)
-        assertFalse(
-            "Package installer for an unrelated app must NOT trigger detection",
-            engine.isUninstallAttemptForTarget(
-                packageName = "com.google.android.packageinstaller",
-                windowTitle = "Do you want to uninstall Instagram?"
-            )
-        )
-
-        // Case 2: Settings App Info page for another app
-        assertFalse(
-            "Settings App Info for an unrelated app must NOT trigger detection",
-            engine.isUninstallAttemptForTarget(
-                packageName = "com.android.settings",
-                windowTitle = "App info - YouTube"
-            )
-        )
-
-        // Case 3: General system settings screens (Wi-Fi, Bluetooth, Apps list)
-        assertFalse(
-            "General Wi-Fi settings must NOT trigger detection",
-            engine.isUninstallAttemptForTarget(
-                packageName = "com.android.settings",
-                windowTitle = "Network & internet"
-            )
-        )
-
-        assertFalse(
-            "All apps list must NOT trigger detection",
-            engine.isUninstallAttemptForTarget(
-                packageName = "com.android.settings",
-                windowTitle = "All apps"
-            )
-        )
-    }
-
-    @Test
-    fun testUninstallGuard_inactiveSession_doesNotTriggerGuard() {
-        // When there is no active session, uninstall guard should not activate
+    fun testUninstallGuard_inactiveAndStandardSessions_neverShowGuard() {
         val inactiveSession = FocusSession(
             status = SessionStatus.IDLE,
             strictMode = false
         )
-
-        val guard = UninstallGuardController(context)
-        guard.permissionChecker = { true }
-
-        // Reconcile with empty/inactive session
-        guard.reconcileWindows(emptyList(), inactiveSession)
-
-        assertFalse("Guard overlay must NOT show when session is inactive", guard.isGuardOverlayShowing)
-    }
-
-    @Test
-    fun testUninstallGuard_standardSession_doesNotTriggerGuard() {
-        // When session is active but NOT in Strict Mode, uninstall guard does not activate
         val standardSession = FocusSession(
             status = SessionStatus.ACTIVE,
             blockedPackages = setOf("com.instagram.android"),
@@ -370,49 +314,11 @@ class AppBlockLogicTest {
         val guard = UninstallGuardController(context)
         guard.permissionChecker = { true }
 
-        guard.reconcileWindows(emptyList(), standardSession)
+        assertFalse(guard.reconcileWindows(emptyList(), inactiveSession))
+        assertFalse("Guard overlay must NOT show when session is inactive", guard.isGuardOverlayShowing)
 
+        assertFalse(guard.reconcileWindows(emptyList(), standardSession))
         assertFalse("Guard overlay must NOT show for non-strict session", guard.isGuardOverlayShowing)
-    }
-
-    @Test
-    fun testUninstallDetection_privacyGuarantee_usesOnlyPublicMetadata() {
-        // Verify that UninstallDetectionEngine works purely on package name & title strings,
-        // without inspecting any accessibility node hierarchy, typed text, or passwords.
-        val engine = UninstallDetectionEngine(
-            targetPackageName = "com.example.appblock",
-            targetAppName = "Zunesha"
-        )
-
-        // Valid metadata detection
-        val detected = engine.isUninstallAttemptForTarget(
-            packageName = "com.google.android.packageinstaller",
-            windowTitle = "Uninstall Zunesha?"
-        )
-        assertTrue(detected)
-
-        // Blank or null title does not match (privacy preservation: no node traversal attempted)
-        assertFalse(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", null))
-        assertFalse(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", ""))
-        assertFalse(engine.isUninstallAttemptForTarget("com.android.settings", null))
-    }
-
-    @Test
-    fun testUninstallDetection_localizedTitles_matchesProperAppName() {
-        val engine = UninstallDetectionEngine(
-            targetPackageName = "com.example.appblock",
-            targetAppName = "Zunesha"
-        )
-
-        // Localized strings in different languages that mention "Zunesha"
-        assertTrue(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", "¿Desea desinstalar Zunesha?"))
-        assertTrue(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", "Zunesha をアンインストールしますか？"))
-        assertTrue(engine.isUninstallAttemptForTarget("com.android.settings", "Paramètres des applications - Zunesha"))
-        assertTrue(engine.isUninstallAttemptForTarget("com.android.settings", "App-Details: Zunesha"))
-
-        // Unrelated app names in other languages must not match
-        assertFalse(engine.isUninstallAttemptForTarget("com.google.android.packageinstaller", "¿Desea desinstalar YouTube?"))
-        assertFalse(engine.isUninstallAttemptForTarget("com.android.settings", "Paramètres des applications - Chrome"))
     }
 
     @Test
@@ -447,10 +353,10 @@ class AppBlockLogicTest {
     }
 
     // -------------------------------------------------------------
-    // Launcher Uninstall Guard Verification & Non-Interference Tests
+    // Retired Uninstall Guard Non-Interference Tests
     // -------------------------------------------------------------
     @Test
-    fun testLauncherUninstallConfirmation_targetingZunesha_activatesGuard() {
+    fun testRetiredUninstallGuard_neverInterceptsLauncherOrSettingsWindows() {
         val guard = UninstallGuardController(context).apply {
             permissionChecker = { true }
         }
@@ -461,7 +367,6 @@ class AppBlockLogicTest {
             endTimeMillis = System.currentTimeMillis() + 60_000L
         )
 
-        // Mock Launcher uninstall confirmation dialog for Zunesha (e.g. Funtouch OS / OriginOS com.bbk.launcher2)
         val dialogBounds = Rect(72, 850, 1008, 1550)
         val launcherDialogWindow = createMockWindow(
             windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
@@ -469,209 +374,27 @@ class AppBlockLogicTest {
             bounds = dialogBounds,
             title = "Uninstall \"Zunesha\"?"
         )
-
-        val intercepted = guard.reconcileWindows(listOf(launcherDialogWindow), session)
-
-        assertTrue("Launcher-initiated uninstall confirmation for Zunesha must activate the guard", intercepted)
-        assertTrue("Protection overlay must be showing", guard.isGuardOverlayShowing)
-        assertEquals("Overlay must cover the exact dialog bounds to block the red Uninstall button",
-            dialogBounds, guard.currentProtectedBounds)
-    }
-
-    @Test
-    fun testLauncherUninstallConfirmation_targetingUnrelatedApp_doesNotActivateGuard() {
-        val guard = UninstallGuardController(context).apply {
-            permissionChecker = { true }
-        }
-        val session = FocusSession(
-            status = SessionStatus.ACTIVE,
-            blockedPackages = setOf("com.instagram.android"),
-            strictMode = true,
-            endTimeMillis = System.currentTimeMillis() + 60_000L
-        )
-
-        // Case A: Launcher uninstall confirmation for Instagram
-        val instagramDialogWindow = createMockWindow(
-            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
-            packageName = "com.bbk.launcher2",
-            bounds = Rect(72, 850, 1008, 1550),
-            title = "Uninstall \"Instagram\"?"
-        )
-        val instagramIntercepted = guard.reconcileWindows(listOf(instagramDialogWindow), session)
-        assertFalse("Launcher uninstall confirmation for Instagram must NOT be intercepted", instagramIntercepted)
-        assertFalse("Guard overlay must NOT show for unrelated app", guard.isGuardOverlayShowing)
-
-        // Case B: Launcher uninstall confirmation for Snapchat
-        val snapchatDialogWindow = createMockWindow(
-            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
-            packageName = "com.bbk.launcher2",
-            bounds = Rect(72, 850, 1008, 1550),
-            title = "Uninstall \"Snapchat\"?"
-        )
-        val snapchatIntercepted = guard.reconcileWindows(listOf(snapchatDialogWindow), session)
-        assertFalse("Launcher uninstall confirmation for Snapchat must NOT be intercepted", snapchatIntercepted)
-        assertFalse("Guard overlay must NOT show for Snapchat", guard.isGuardOverlayShowing)
-
-        // Case C: Launcher uninstall confirmation for Flipboard
-        val flipboardDialogWindow = createMockWindow(
-            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
-            packageName = "com.bbk.launcher2",
-            bounds = Rect(72, 850, 1008, 1550),
-            title = "Uninstall \"Flipboard\"?"
-        )
-        val flipboardIntercepted = guard.reconcileWindows(listOf(flipboardDialogWindow), session)
-        assertFalse("Launcher uninstall confirmation for Flipboard must NOT be intercepted", flipboardIntercepted)
-        assertFalse("Guard overlay must NOT show for Flipboard", guard.isGuardOverlayShowing)
-    }
-
-    @Test
-    fun testSettingsUninstall_targetingZunesha_stillWorks() {
-        val guard = UninstallGuardController(context).apply {
-            permissionChecker = { true }
-        }
-        val session = FocusSession(
-            status = SessionStatus.ACTIVE,
-            blockedPackages = setOf("com.instagram.android"),
-            strictMode = true,
-            endTimeMillis = System.currentTimeMillis() + 60_000L
-        )
-
-        // Settings App Info page for Zunesha
         val settingsWindow = createMockWindow(
             windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
             packageName = "com.android.settings",
             bounds = Rect(0, 0, 1080, 2400),
             title = "App info - Zunesha"
         )
-
-        val intercepted = guard.reconcileWindows(listOf(settingsWindow), session)
-        assertTrue("Settings App Info page for Zunesha must remain protected", intercepted)
-        assertTrue("Guard overlay must be showing", guard.isGuardOverlayShowing)
-    }
-
-    @Test
-    fun testNormalSettings_notBlocked() {
-        val guard = UninstallGuardController(context).apply {
-            permissionChecker = { true }
-        }
-        val session = FocusSession(
-            status = SessionStatus.ACTIVE,
-            blockedPackages = setOf("com.instagram.android"),
-            strictMode = true,
-            endTimeMillis = System.currentTimeMillis() + 60_000L
-        )
-
-        val normalScreens = listOf("Wi-Fi", "Bluetooth", "Display", "Apps", "Sound & vibration")
-        for (screenTitle in normalScreens) {
-            val window = createMockWindow(
-                windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
-                packageName = "com.android.settings",
-                bounds = Rect(0, 0, 1080, 2400),
-                title = screenTitle
-            )
-            val intercepted = guard.reconcileWindows(listOf(window), session)
-            assertFalse("Settings screen '$screenTitle' must NOT be blocked", intercepted)
-            assertFalse("Overlay must NOT show on normal settings", guard.isGuardOverlayShowing)
-        }
-    }
-
-    @Test
-    fun testOverlayDismissed_guardStateRemainsActive() {
-        val guard = UninstallGuardController(context).apply {
-            permissionChecker = { true }
-        }
-        val session = FocusSession(
-            status = SessionStatus.ACTIVE,
-            blockedPackages = setOf("com.instagram.android"),
-            strictMode = true,
-            endTimeMillis = System.currentTimeMillis() + 60_000L
-        )
-
-        val launcherDialogWindow = createMockWindow(
+        val packageInstallerWindow = createMockWindow(
             windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
-            packageName = "com.bbk.launcher2",
-            bounds = Rect(72, 850, 1008, 1550),
-            title = "Uninstall \"Zunesha\"?"
+            packageName = "com.google.android.packageinstaller",
+            bounds = dialogBounds,
+            title = "Do you want to uninstall Zunesha?"
         )
 
-        // 1. Initial activation
-        guard.reconcileWindows(listOf(launcherDialogWindow), session)
-        assertTrue("Guard must be showing initially", guard.isGuardOverlayShowing)
+        assertFalse(guard.reconcileWindows(listOf(launcherDialogWindow), session))
+        assertFalse(guard.isGuardOverlayShowing)
 
-        // 2. User returns home or overlay is dismissed
-        guard.hideProtectionOverlay()
-        assertFalse("Guard overlay must be hidden after dismissal", guard.isGuardOverlayShowing)
+        assertFalse(guard.reconcileWindows(listOf(settingsWindow), session))
+        assertFalse(guard.isGuardOverlayShowing)
 
-        // 3. User repeats flow: long press Zunesha -> Uninstall
-        val reIntercepted = guard.reconcileWindows(listOf(launcherDialogWindow), session)
-        assertTrue("Guard must activate again after dismissal when flow is repeated", reIntercepted)
-        assertTrue("Protection overlay must be showing again", guard.isGuardOverlayShowing)
-    }
-
-    @Test
-    fun testSessionExpiration_guardRemoved() {
-        val guard = UninstallGuardController(context).apply {
-            permissionChecker = { true }
-        }
-        val activeSession = FocusSession(
-            status = SessionStatus.ACTIVE,
-            blockedPackages = setOf("com.instagram.android"),
-            strictMode = true,
-            endTimeMillis = System.currentTimeMillis() + 60_000L
-        )
-
-        val launcherDialogWindow = createMockWindow(
-            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
-            packageName = "com.bbk.launcher2",
-            bounds = Rect(72, 850, 1008, 1550),
-            title = "Uninstall \"Zunesha\"?"
-        )
-
-        // Active session -> guard is showing
-        guard.reconcileWindows(listOf(launcherDialogWindow), activeSession)
-        assertTrue(guard.isGuardOverlayShowing)
-
-        // Session expires (endTimeMillis in the past)
-        val pastTime = System.currentTimeMillis() - 5000L
-        val expiredSession = FocusSession(
-            status = SessionStatus.ACTIVE,
-            blockedPackages = setOf("com.instagram.android"),
-            strictMode = true,
-            startTimeMillis = pastTime - 60_000L,
-            endTimeMillis = pastTime,
-            totalDurationSeconds = 60L
-        )
-
-        val interceptedAfterExpiry = guard.reconcileWindows(listOf(launcherDialogWindow), expiredSession)
-        assertFalse("After session expiration, guard must NOT intercept uninstall", interceptedAfterExpiry)
-        assertFalse("Overlay must be removed upon session expiration", guard.isGuardOverlayShowing)
-    }
-
-    @Test
-    fun testDuplicateEvents_noDuplicateOverlays() {
-        val guard = UninstallGuardController(context).apply {
-            permissionChecker = { true }
-        }
-        val session = FocusSession(
-            status = SessionStatus.ACTIVE,
-            blockedPackages = setOf("com.instagram.android"),
-            strictMode = true,
-            endTimeMillis = System.currentTimeMillis() + 60_000L
-        )
-
-        val launcherDialogWindow = createMockWindow(
-            windowType = AccessibilityWindowInfo.TYPE_APPLICATION,
-            packageName = "com.bbk.launcher2",
-            bounds = Rect(72, 850, 1008, 1550),
-            title = "Uninstall \"Zunesha\"?"
-        )
-
-        // Simulate 5 duplicate rapid window events
-        for (i in 1..5) {
-            val intercepted = guard.reconcileWindows(listOf(launcherDialogWindow), session)
-            assertTrue("Reconcile should return true on event $i", intercepted)
-            assertTrue("Overlay must remain showing on event $i", guard.isGuardOverlayShowing)
-        }
+        assertFalse(guard.reconcileWindows(listOf(packageInstallerWindow), session))
+        assertFalse(guard.isGuardOverlayShowing)
     }
 
     // -------------------------------------------------------------
@@ -1146,15 +869,15 @@ class AppBlockLogicTest {
             preferences = preferences
         )
 
-        // Battery protection review is optional and must NOT count toward required readiness (2 required: Accessibility + Overlay)
-        assertEquals(2, viewModel.uiState.value.totalRequiredProtections)
+        // Battery protection review and Overlay are optional; only Accessibility is required (1 required protection)
+        assertEquals(1, viewModel.uiState.value.totalRequiredProtections)
         assertTrue(viewModel.uiState.value.isBatterySettingsReviewed)
         assertFalse(viewModel.uiState.value.isBatteryOptimizationIgnored)
 
-        // If neither Accessibility nor Overlay is enabled in Robolectric, count must be 0 and setup not ready
-        if (!viewModel.uiState.value.isAccessibilityEnabled && !viewModel.uiState.value.isOverlayPermissionGranted) {
+        // If Accessibility is not enabled in Robolectric, count must be 0 and setup not ready
+        if (!viewModel.uiState.value.isAccessibilityEnabled) {
             assertEquals(0, viewModel.uiState.value.requiredProtectionsCompleted)
-            assertFalse("Setup must not be ready if required protections are missing", viewModel.uiState.value.isSetupReady)
+            assertFalse("Setup must not be ready if Accessibility is missing", viewModel.uiState.value.isSetupReady)
         }
     }
 
@@ -1193,13 +916,13 @@ class AppBlockLogicTest {
         // Simulate being on the main dashboard
         viewModel.navigateTo(com.example.appblock.ui.AppScreen.SELECT_APPS)
 
-        // Reconcile state where real system permissions (accessibility/overlay) are missing in Robolectric
+        // Reconcile state where real system Accessibility permission is missing in Robolectric
         viewModel.refreshState()
 
-        // When required protections are missing after initial setup, system must force SETUP screen with warning
-        if (!viewModel.uiState.value.isAccessibilityEnabled || !viewModel.uiState.value.isOverlayPermissionGranted) {
+        // When required Accessibility protection is missing after initial setup, system must force SETUP screen with warning
+        if (!viewModel.uiState.value.isAccessibilityEnabled) {
             assertEquals(
-                "Revoked protections must redirect to SETUP screen",
+                "Revoked Accessibility must redirect to SETUP screen",
                 com.example.appblock.ui.AppScreen.SETUP,
                 viewModel.uiState.value.currentScreen
             )

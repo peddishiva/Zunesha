@@ -1,10 +1,14 @@
 <resources>
     <string name="app_name">Zunesha</string>
-    <string name="accessibility_service_description">Zunesha uses Accessibility access to identify active app windows, uninstall confirmation dialogs, and Zunesha\'s App Info page during a focus session. Zunesha does not read your messages, passwords, or typed text.</string>
-    <string name="overlay_permission_description">Zunesha uses Display over other apps permission to place a blocking layer over selected apps during active focus sessions, including split-screen and floating-window modes.</string>
-    <string name="uninstall_guard_title">Zunesha is protected</string>
-    <string name="uninstall_guard_subtitle">Uninstall protection is active while Strict Mode is running.</string>
-    <string name="uninstall_guard_message">Your focus session must end before Zunesha can be removed.</string>
+    <string name="accessibility_service_description">Zunesha uses Accessibility access only to detect the package name of the active foreground app during your focus sessions and daily limits. Zunesha cannot read screen content, messages, passwords, or typed text, and never intercepts Android Settings, Accessibility settings, uninstall dialogs, or protected UPI/banking apps.</string>
+    <string name="overlay_permission_description">Optional: Display over other apps lets Zunesha cover blocked apps in split-screen or floating windows. Core focus blocking works without this permission.</string>
+    <string name="uninstall_guard_title">Strict Mode active</string>
+    <string name="uninstall_guard_subtitle">In-app session controls are locked until your focus timer finishes.</string>
+    <string name="uninstall_guard_message">Android Settings and Accessibility controls always remain accessible if you need to pause or disable Zunesha.</string>
     <string name="usage_access_description">Zunesha uses Usage Access locally on your device to calculate today\'s screen time and enforce your daily app limits. Usage data never leaves your device.</string>
     <string name="notifications_description">Zunesha uses notifications for scheduled focus start/skip prompts and daily app-limit reminders.</string>
+    <string name="overlay_strict_mode_notice">Strict Mode active: In-app session controls are locked until the timer completes</string>
+    <string name="overlay_return_home">Return Home</string>
+    <string name="overlay_return_home_screen">Return to Home Screen</string>
+    <string name="overlay_emergency_access">Emergency Access (%1$d min • %2$d left)</string>
 </resources>

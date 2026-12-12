@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.example.BuildConfig
 import com.example.appblock.data.BlockPreferences
 import com.example.appblock.domain.AppLimitsManager
 import com.example.appblock.domain.ScheduleManager
@@ -33,32 +34,32 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         if (action !in SUPPORTED_ACTIONS) return
 
-        Log.i(TAG, "BootReceiver received $action. Reconciling sessions, daily limits, and schedules...")
+        if (BuildConfig.DEBUG) Log.i(TAG, "BootReceiver received $action. Reconciling sessions, daily limits, and schedules...")
 
         // Reconcile daily limit resets (handles midnight, date, and timezone shifts)
         try {
             AppLimitsManager(context).getAllLimits()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed reconciling daily limits on $action: ${e.message}")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Failed reconciling daily limits on $action: ${e.message}")
         }
 
         // Reschedule local focus schedules for new clock/timezone/boot
         try {
             ScheduleManager(context).rescheduleNextAlarm()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed rescheduling focus schedules on $action: ${e.message}")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Failed rescheduling focus schedules on $action: ${e.message}")
         }
 
         val prefs = BlockPreferences(context)
         val session = prefs.loadSession()
 
         if (session.status != SessionStatus.ACTIVE || session.isPaused) {
-            Log.d(TAG, "No active unpaused session on $action.")
+            if (BuildConfig.DEBUG) Log.d(TAG, "No active unpaused session on $action.")
             return
         }
 
         if (session.mode == SessionMode.STOPWATCH && session.phase == SessionPhase.FOCUS) {
-            Log.d(TAG, "Active stopwatch session preserved across $action (elapsed ${session.elapsedFocusMillis / 1000L}s).")
+            if (BuildConfig.DEBUG) Log.d(TAG, "Active stopwatch session preserved across $action (elapsed ${session.elapsedFocusMillis / 1000L}s).")
             return
         }
 
@@ -66,19 +67,19 @@ class BootReceiver : BroadcastReceiver() {
         val reconciled = prefs.reconcileIfExpired(now)
 
         if (reconciled.status != SessionStatus.ACTIVE) {
-            Log.i(TAG, "Session expired while device was powered off / before $action. Marked completed.")
+            if (BuildConfig.DEBUG) Log.i(TAG, "Session expired while device was powered off / before $action. Marked completed.")
             return
         }
 
         val remainingSeconds = ((reconciled.endTimeMillis - now) / 1000L).coerceAtLeast(0L)
-        Log.i(TAG, "Session is still active (phase=${reconciled.phase}, expires in ${remainingSeconds}s). Rescheduling alarm...")
+        if (BuildConfig.DEBUG) Log.i(TAG, "Session is still active (phase=${reconciled.phase}, expires in ${remainingSeconds}s). Rescheduling alarm...")
         val primaryPackage = reconciled.primaryPackage
             ?: reconciled.blockedPackages.sorted().firstOrNull()
             ?: ""
         try {
             val timerManager = TimerManager(context)
             val exactAlarmAvailable = timerManager.canScheduleExactAlarms()
-            Log.i(TAG, "BootReceiver exact alarm available: $exactAlarmAvailable")
+            if (BuildConfig.DEBUG) Log.i(TAG, "BootReceiver exact alarm available: $exactAlarmAvailable")
             timerManager.scheduleExpiration(
                 triggerAtMillis = reconciled.endTimeMillis,
                 targetPackage = primaryPackage,
@@ -86,11 +87,13 @@ class BootReceiver : BroadcastReceiver() {
                 sessionId = reconciled.sessionId
             )
         } catch (e: Exception) {
-            Log.w(
-                TAG,
-                "Failed to reschedule alarm (non-fatal; endTimeMillis remains authoritative): ${e.message}",
-                e
-            )
+            if (BuildConfig.DEBUG) {
+                Log.w(
+                    TAG,
+                    "Failed to reschedule alarm (non-fatal; endTimeMillis remains authoritative): ${e.message}",
+                    e
+                )
+            }
         }
     }
 }
